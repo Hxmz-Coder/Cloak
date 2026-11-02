@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloak: Claude, one hover away</title>
+<meta name="description" content="Cloak is a small overlay at the top of your screen that keeps Claude, your tasks, notes and widgets one hover away. For Windows and Mac.">
+<meta name="theme-color" content="#070605">
+<link rel="icon" href="assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="home.css">
+<script>try { if (sessionStorage.getItem("cloak-intro")) document.documentElement.classList.add("no-intro"); } catch {}</script>
+</head>
+<body>
+
+<!-- Intro: plays once per visit, click or press any key to skip -->
+<div class="intro" id="intro" aria-hidden="true">
+  <div class="intro-glow"></div>
+  <div class="intro-logo"></div>
+  <div class="intro-word">
+    <span>C</span><span>l</span><span>o</span><span>a</span><span>k</span>
+  </div>
+  <p class="intro-line">Claude, one hover away.</p>
+  <button class="intro-skip" type="button">Skip</button>
+</div>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="">Cloak</a>
+    <button class="menu-btn" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links">
+      <a href="index.html" aria-current="page">Home</a>
+      <a href="install.html">Install</a>
+      <a href="premium.html">Premium</a>
+      <a href="waitlist.html">Waitlist</a>
+    </nav>
+    <a class="btn btn-primary" href="waitlist.html">Join the waitlist</a>
+  </div>
+</header>
+
+<main>
+  <!-- Hook -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <span class="eyebrow hero-in">Now in beta · Windows &amp; Mac</span>
+        <h1 class="hero-in">Claude,<br><span class="grad">one hover away.</span></h1>
+        <p class="lead hero-in">Cloak lives in a small pill at the top of your screen. Hover it to ask Claude anything, keep your tasks and notes, and get nudged before deadlines, without switching windows or breaking your focus.</p>
+        <div class="hero-cta hero-in">
+          <a class="btn btn-primary" href="waitlist.html">Join the waitlist</a>
+          <a class="btn btn-ghost" href="install.html">How to install
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+        </div>
+        <p class="hero-note hero-in">Uses the Claude plan you already have. No extra AI bill.</p>
+      </div>
+
+      <!-- A pretend desktop showing what Cloak does -->
+      <div class="demo hero-in" aria-label="Cloak demo">
+        <div class="demo-screen">
+          <div class="demo-pill" id="pill">
+            <div class="pill-closed">
+              <img src="assets/logo.png" alt="">
+              <span>Next: History essay · 9 PM</span>
+            </div>
+            <div class="pill-chat">
+              <div class="chat-input"><img src="assets/logo.png" alt=""><span id="typed"></span><i class="caret"></i></div>
+              <div class="chat-answer" id="answer"></div>
+              <div class="chat-chips"><span>What did I just do?</span><span>Explain my screen</span><span>Answer this</span></div>
+            </div>
+            <div class="pill-notify">
+              <img src="assets/logo.png" alt="">
+              <div><b>Did you finish "Read chapter 4"?</b><small>It was due 10 minutes ago</small></div>
+              <div class="notify-btns"><span class="on">Yes, done</span><span>Not yet</span></div>
+            </div>
+          </div>
+          <div class="demo-window w1"><i></i><i></i><i></i><div class="lines"><b></b><b></b><b></b><b></b><b></b></div></div>
+          <div class="demo-window w2">
+            <div class="mini-head">Tasks</div>
+            <div class="mini-task"><span class="dot hot"></span>History essay</div>
+            <div class="mini-task"><span class="dot"></span>Chem lab write-up</div>
+            <div class="mini-task done"><span class="dot"></span>Read chapter 4</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Why -->
+  <section class="why">
+    <div class="wrap">
+      <div class="section-head center reveal">
+        <span class="eyebrow">Why Cloak</span>
+        <h2>Stop alt-tabbing to ask AI.</h2>
+        <p class="lead">Every trip to a browser tab costs you a minute and your train of thought. Cloak brings Claude to wherever you already are.</p>
+      </div>
+      <div class="grid grid-3">
+        <div class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+          <h3>Answers in about a second</h3>
+          <p>Claude stays running in the background, so replies start streaming almost as soon as you hit Enter. Short and to the point, with one click to continue in a full chat.</p>
+        </div>
+        <div class="card reveal d1">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <h3>Your stuff stays on your PC</h3>
+          <p>Tasks, notes, memories and screen history are saved on your computer. Listen and Talk turn speech into text locally, so audio never leaves your machine.</p>
+        </div>
+        <div class="card reveal d2">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><circle cx="16" cy="14" r="1.5"/></svg></div>
+          <h3>No extra AI bill</h3>
+          <p>Cloak runs on the Claude Pro or Max plan you already pay for, through Claude Code. Prefer ChatGPT? Switch to it in Settings.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="eyebrow">Everything in the pill</span>
+        <h2>A whole toolkit, <span class="grad">tucked out of sight.</span></h2>
+        <p class="lead">Cloak hides at the top of your screen until you need it. Here's what's inside.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="card feature big reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+          <h3>Fast chat that sees your screen</h3>
+          <p>Hover the pill and type. Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd> to screenshot and ask about what's in front of you, or use buttons like <em>Explain my screen</em> and <em>What did I just do?</em> Claude can also get things done for you, and asks before changing anything.</p>
+        </article>
+        <article class="card feature reveal d1">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+          <h3>Tasks that find themselves</h3>
+          <p>Claude pulls to-dos out of your notes and chats, with due dates and times.</p>
+        </article>
+        <article class="card feature reveal d2">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>
+          <h3>Nudges, not nagging</h3>
+          <p>Heads-ups before deadlines and a check-in after. Click a notification to jump straight to it.</p>
+        </article>
+        <article class="card feature reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg></div>
+          <h3>Listen <span class="tag">Premium</span></h3>
+          <p>Transcribes a class, meeting or video playing on your computer. When a question comes up, the answer pops up ready to read out.</p>
+        </article>
+        <article class="card feature reveal d1">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></div>
+          <h3>Talk <span class="tag">Premium</span></h3>
+          <p>Speak out loud and Claude answers in a natural voice, like a phone call. Interrupt any time.</p>
+        </article>
+        <article class="card feature reveal d2">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></svg></div>
+          <h3>Memory <span class="tag">Premium</span></h3>
+          <p>Tell it your exam date or drop in a syllabus PDF. It remembers in every chat.</p>
+        </article>
+        <article class="card feature reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg></div>
+          <h3>Widgets Claude builds for you</h3>
+          <p>Describe a habit tracker or a countdown, and Claude codes and installs it. Calendar and Pomodoro come built in.</p>
+        </article>
+        <article class="card feature reveal d1">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></div>
+          <h3>On-task checks</h3>
+          <p>During homework or a focus session, Cloak notices when you've drifted to YouTube and nudges you back. Turn it off any time.</p>
+        </article>
+        <article class="card feature reveal d2">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A5.6 5.6 0 0 0 22 10c0-4.4-4.5-8-10-8z"/></svg></div>
+          <h3>Make it yours</h3>
+          <p>Pick an island or a tiny dot, your own colors <span class="tag">Premium</span>, Liquid Glass or Starry Night themes, and your own shortcuts.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Modes -->
+  <section class="modes">
+    <div class="wrap modes-grid">
+      <div class="reveal">
+        <span class="eyebrow">Modes</span>
+        <h2>One assistant, tuned to what you're doing.</h2>
+        <p class="lead">Switch modes from the chat bar. Each one changes how Claude answers and which shortcut buttons you get. Edit any of them, or describe a new one and Claude writes it.</p>
+      </div>
+      <ul class="mode-list reveal d1">
+        <li><b>General</b><span>Quick help with anything</span></li>
+        <li><b>Homework</b><span>Concepts, steps and checking your work</span></li>
+        <li><b>Practice</b><span>A hint first, then the solution</span></li>
+        <li><b>Writing</b><span>Drafts, edits and tone</span></li>
+        <li><b>Coding</b><span>Fixes, explanations and commands</span></li>
+        <li><b>Listen</b><span>Answers pop up as questions are asked</span></li>
+        <li><b>Talk</b><span>Hands-free, out loud</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section class="steps">
+    <div class="wrap">
+      <div class="section-head center reveal">
+        <span class="eyebrow">Get started</span>
+        <h2>Up and running in about five minutes.</h2>
+      </div>
+      <ol class="step-row">
+        <li class="card reveal"><span class="num">1</span><h3>Install Cloak</h3><p>Download it, unzip it, and double-click the starter. It adds itself to your Start menu or Applications.</p></li>
+        <li class="card reveal d1"><span class="num">2</span><h3>Sign in with Claude</h3><p>The setup guide installs Claude Code and opens your browser to sign in with your Claude account.</p></li>
+        <li class="card reveal d2"><span class="num">3</span><h3>Hover and ask</h3><p>Move your mouse to the pill at the top of your screen. That's it.</p></li>
+      </ol>
+      <p class="center-link reveal"><a href="install.html">Full install guide for Windows and Mac →</a></p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="cta-band reveal">
+        <span class="eyebrow">Early access</span>
+        <h2>Get in before launch.</h2>
+        <p class="lead">Join the waitlist for launch news. Want in now? Premium early access is <b class="accent">50% off</b> and comes with access to the beta on GitHub.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="waitlist.html?plan=early">Get early access, 50% off</a>
+          <a class="btn btn-ghost" href="premium.html">What's in Premium</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="">Cloak</a>
+    <span>Not affiliated with Anthropic. Claude is a trademark of Anthropic.</span>
+    <nav><a href="install.html">Install</a><a href="premium.html">Premium</a><a href="waitlist.html">Waitlist</a><a href="https://github.com/Hxmz-Coder/Cloak">GitHub</a></nav>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+<script src="home.js"></script>
+</body>
+</html>
