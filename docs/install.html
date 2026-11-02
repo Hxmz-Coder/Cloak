@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Cloak</title>
+<meta name="description" content="How to install Cloak on Windows or Mac and sign in with your Claude account.">
+<meta name="theme-color" content="#070605">
+<link rel="icon" href="assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="">Cloak</a>
+    <button class="menu-btn" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links">
+      <a href="index.html">Home</a>
+      <a href="install.html" aria-current="page">Install</a>
+      <a href="premium.html">Premium</a>
+      <a href="waitlist.html">Waitlist</a>
+    </nav>
+    <a class="btn btn-primary" href="waitlist.html">Join the waitlist</a>
+  </div>
+</header>
+
+<main>
+  <section class="page-hero">
+    <div class="wrap">
+      <span class="eyebrow reveal">Install</span>
+      <h1 class="reveal">Get Cloak running <span class="grad">in five minutes.</span></h1>
+      <p class="lead reveal d1">Cloak is in beta. You download it from GitHub, start it once, and the setup guide connects your Claude account for you. No typing commands.</p>
+    </div>
+  </section>
+
+  <section class="tight">
+    <div class="wrap">
+      <!-- Before you start -->
+      <div class="grid grid-3 reveal">
+        <div class="card need">
+          <h3>A Claude plan</h3>
+          <p><b>Claude Pro or Max</b>, or an Anthropic API key. The free Claude plan doesn't include Claude Code, which Cloak runs on. <a href="https://claude.ai/upgrade" target="_blank" rel="noopener">Get a plan at claude.ai</a></p>
+        </div>
+        <div class="card need">
+          <h3>Node.js 18 or later</h3>
+          <p>Free. Download the <b>LTS</b> version from <a href="https://nodejs.org" target="_blank" rel="noopener">nodejs.org</a> and click through the installer with the defaults.</p>
+        </div>
+        <div class="card need">
+          <h3>Windows 10, 11 or macOS 13+</h3>
+          <p>Mac support is newer than Windows. Everything works the same, with a couple of extra permission prompts.</p>
+        </div>
+      </div>
+
+      <!-- Platform tabs -->
+      <div class="os-tabs reveal" role="tablist">
+        <button data-os-tab="windows" role="tab">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>Windows</button>
+        <button data-os-tab="mac" role="tab">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.5 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-1.9-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.2 1-4.1 2.5-1.8 3-.5 7.6 1.2 10 .8 1.2 1.8 2.6 3.1 2.5 1.2 0 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.5-1-2.5-3.8zM14 5.4c.7-.8 1.1-1.9 1-3-1 0-2.1.7-2.8 1.5-.6.7-1.2 1.8-1 2.9 1.1.1 2.1-.6 2.8-1.4z"/></svg>Mac</button>
+      </div>
+
+      <!-- Windows -->
+      <ol class="install-steps" data-os="windows">
+        <li class="reveal">
+          <h3>Download Cloak</h3>
+          <p>Download the ZIP, then right-click it and choose <b>Extract All</b>. Open the folder it makes.</p>
+          <a class="btn btn-primary" href="https://github.com/Hxmz-Coder/Cloak/archive/refs/heads/main.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download for Windows (ZIP)</a>
+        </li>
+        <li class="reveal">
+          <h3>Double-click <code>start.bat</code></h3>
+          <p>The first start takes a minute or two while it downloads what it needs. If Windows says <em>"Windows protected your PC"</em>, click <b>More info</b>, then <b>Run anyway</b>.</p>
+        </li>
+        <li class="reveal">
+          <h3>Find it in the Start menu from now on</h3>
+          <p>After the first start, press the Windows key and type <b>Cloak</b>. To have it open by itself, turn on <b>Settings → General → Start when I sign in to Windows</b>.</p>
+        </li>
+      </ol>
+
+      <!-- Mac -->
+      <ol class="install-steps" data-os="mac" hidden>
+        <li class="reveal">
+          <h3>Download Cloak</h3>
+          <p>Download the ZIP and double-click it in your Downloads folder to unzip it. You can move the folder anywhere, like Documents.</p>
+          <a class="btn btn-primary" href="https://github.com/Hxmz-Coder/Cloak/archive/refs/heads/main.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download for Mac (ZIP)</a>
+        </li>
+        <li class="reveal">
+          <h3>Double-click <code>start.command</code></h3>
+          <p>If your Mac says it <em>"cannot be opened"</em> or <em>"Apple could not verify"</em> it, click <b>Done</b>, open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. A Terminal window opens and downloads what Cloak needs the first time.</p>
+        </li>
+        <li class="reveal">
+          <h3>Look for the pill and the menu bar icon</h3>
+          <p>Cloak appears as a small pill at the top of your screen and a round icon in the menu bar (there's no Dock icon). After the first start, search <b>Cloak</b> in Spotlight to open it.</p>
+        </li>
+        <li class="reveal">
+          <h3>Allow the permissions you want</h3>
+          <p>Screenshots need <b>Screen Recording</b>; screen memory's window titles need <b>Accessibility</b>. Turn them on in <b>System Settings → Privacy &amp; Security</b>, then quit and reopen Cloak. Listen on a Mac also needs the free <a href="https://existential.audio/blackhole/" target="_blank" rel="noopener">BlackHole</a> audio driver.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- Account -->
+  <section class="tight" id="account">
+    <div class="wrap">
+      <div class="account reveal">
+        <div>
+          <span class="eyebrow">Last step</span>
+          <h2>Sign in with your Claude account.</h2>
+          <p class="lead">The setup guide opens by itself the first time. It does the technical part for you.</p>
+          <ol class="mini-steps">
+            <li><b>Install Claude Code.</b> Click the button in the guide. It runs Anthropic's installer for you.</li>
+            <li><b>Sign in.</b> Your browser opens claude.ai. Sign in with the account that has Pro or Max and click <b>Authorize</b>.</li>
+            <li><b>Pick how you'll use Cloak.</b> The guide picks a starting mode and shows you around. Cloak ticks each step off by itself.</li>
+          </ol>
+          <p class="small">Don't have a Claude account yet? <a href="https://claude.ai" target="_blank" rel="noopener">Sign up at claude.ai</a>, then upgrade to Pro. Using an API key instead? Choose <b>Use an API key</b> in the guide; it's stored encrypted on your computer.</p>
+        </div>
+        <div class="card setup-card">
+          <div class="setup-row ok"><span class="tick">✓</span>Claude Code installed</div>
+          <div class="setup-row ok"><span class="tick">✓</span>Signed in as you@example.com</div>
+          <div class="setup-row now"><span class="tick">3</span>Choose a mode</div>
+          <div class="chips"><span>General</span><span class="on">Homework</span><span>Coding</span><span>Writing</span></div>
+          <p class="small">What the setup guide looks like</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ChatGPT + help -->
+  <section class="tight">
+    <div class="wrap grid grid-2">
+      <div class="card reveal">
+        <h3>Prefer ChatGPT?</h3>
+        <p>In <b>Settings → General</b>, switch the AI to ChatGPT, then click <b>Install</b> and <b>Sign in</b> to use your ChatGPT Plus or Pro account. Everything else works the same. ChatGPT support is early.</p>
+      </div>
+      <div class="card reveal d1">
+        <h3>Something not working?</h3>
+        <details><summary>Nothing happens when I open start.bat</summary><p>Make sure Node.js is installed, then restart your computer so Windows picks it up, and try again.</p></details>
+        <details><summary>The setup guide says I'm not signed in</summary><p>Claude Code needs a paid plan. Check that the account you signed in with has Pro or Max.</p></details>
+        <details><summary>I can't find Cloak on my screen</summary><p>Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> (<kbd>Cmd</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> on a Mac) to show or hide it.</p></details>
+        <details><summary>Still stuck</summary><p><a href="https://github.com/Hxmz-Coder/Cloak/issues" target="_blank" rel="noopener">Open an issue on GitHub</a> and say what you see.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="cta-band reveal">
+        <h2>Want the full version first?</h2>
+        <p class="lead">Premium early access is 50% off right now and includes access to the beta on GitHub.</p>
+        <div class="cta-row"><a class="btn btn-primary" href="waitlist.html?plan=early">Get early access</a><a class="btn btn-ghost" href="premium.html">See Premium</a></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="">Cloak</a>
+    <span>Not affiliated with Anthropic. Claude is a trademark of Anthropic.</span>
+    <nav><a href="install.html">Install</a><a href="premium.html">Premium</a><a href="waitlist.html">Waitlist</a><a href="https://github.com/Hxmz-Coder/Cloak">GitHub</a></nav>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

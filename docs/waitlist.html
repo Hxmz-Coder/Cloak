@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join the Cloak Waitlist</title>
+<meta name="description" content="Join the Cloak waitlist, or get Premium early access at 50% off with access to the beta on GitHub.">
+<meta name="theme-color" content="#070605">
+<link rel="icon" href="assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="">Cloak</a>
+    <button class="menu-btn" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="nav-links">
+      <a href="index.html">Home</a>
+      <a href="install.html">Install</a>
+      <a href="premium.html">Premium</a>
+      <a href="waitlist.html" aria-current="page">Waitlist</a>
+    </nav>
+    <a class="btn btn-primary" href="install.html">Install</a>
+  </div>
+</header>
+
+<main>
+  <section class="page-hero">
+    <div class="wrap waitlist">
+      <div>
+        <span class="eyebrow reveal">Waitlist</span>
+        <h1 class="reveal">Be first when <span class="grad">Cloak launches.</span></h1>
+        <p class="lead reveal d1">Cloak is still being finished. Join the waitlist and we'll tell you when it's ready, or get in now with Premium early access.</p>
+        <ul class="perks reveal d2">
+          <li><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z" opacity="0"/><path d="M22 6 12 13 2 6"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg></div>
+            <div><b>Launch news</b><span>One email when Cloak is ready, and the occasional big update. No spam.</span></div></li>
+          <li><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg></div>
+            <div><b>Premium at 50% off</b><span>Early access members get Premium for $2.50 a month instead of $5.</span></div></li>
+          <li><div class="icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.6.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg></div>
+            <div><b>Beta access on GitHub</b><span>Early access members are invited to the Cloak beta on GitHub to try new features first.</span></div></li>
+        </ul>
+      </div>
+
+      <div class="reveal d1">
+        <form class="card form-card" id="waitlist-form">
+          <div class="field">
+            <label for="email">Email</label>
+            <input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required>
+          </div>
+          <div class="field">
+            <label for="name">Name <small>(optional)</small></label>
+            <input type="text" id="name" name="name" autocomplete="name">
+          </div>
+          <fieldset class="field">
+            <legend>Your computer</legend>
+            <div class="seg">
+              <label><input type="radio" name="platform" value="Windows" checked><span>Windows</span></label>
+              <label><input type="radio" name="platform" value="Mac"><span>Mac</span></label>
+              <label><input type="radio" name="platform" value="Both"><span>Both</span></label>
+            </div>
+          </fieldset>
+          <label class="early">
+            <input type="checkbox" id="premium" name="premium_early_access" value="yes">
+            <div><b>Premium early access, 50% off</b><br><span>$2.50/month instead of $5 when Premium launches, plus access to the beta on GitHub now. Nothing is charged today.</span></div>
+          </label>
+          <div class="field" id="github-field" hidden>
+            <label for="github">GitHub username</label>
+            <input type="text" id="github" name="github" placeholder="your-username" autocomplete="username" pattern="[A-Za-z0-9-]{1,39}">
+            <small>We'll invite this account to the beta. No GitHub account? <a href="https://github.com/signup" target="_blank" rel="noopener">Make one free</a>.</small>
+          </div>
+          <input type="text" name="_gotcha" tabindex="-1" autocomplete="off" style="display:none">
+          <button class="btn btn-primary" type="submit">Join the waitlist</button>
+          <p class="form-status" role="status"></p>
+        </form>
+
+        <div class="card joined" id="joined" hidden>
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></div>
+          <h2>You're on the list.</h2>
+          <p>We'll email you when Cloak launches.</p>
+          <p id="joined-early" hidden>You're also signed up for <b class="accent">Premium early access at 50% off</b>. Watch your inbox for your GitHub beta invite.</p>
+          <a class="btn btn-ghost" href="install.html">Try the beta now</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="">Cloak</a>
+    <span>Not affiliated with Anthropic. Claude is a trademark of Anthropic.</span>
+    <nav><a href="install.html">Install</a><a href="premium.html">Premium</a><a href="waitlist.html">Waitlist</a><a href="https://github.com/Hxmz-Coder/Cloak">GitHub</a></nav>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
