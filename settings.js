@@ -657,6 +657,17 @@ $("codexCheck").onclick = async () => {
 };
 $("rerunSetup").onclick = () => ov.openWelcome("welcome");
 $("restartApp").onclick = () => { $("restartApp").disabled = true; $("restartApp").textContent = "Restarting…"; ov.restartApp(); };
+// Two clicks, so a slip doesn't close everything.
+let quitArmed = null;
+$("quitApp").onclick = () => {
+  if (!quitArmed) {
+    $("quitApp").textContent = "Click again to shut down";
+    quitArmed = setTimeout(() => { quitArmed = null; $("quitApp").textContent = "Shut down"; }, 4000);
+    return;
+  }
+  clearTimeout(quitArmed);
+  $("quitApp").disabled = true; $("quitApp").textContent = "Shutting down…"; ov.quitApp();
+};
 
 // ---------- load ----------
 async function refresh() {

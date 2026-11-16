@@ -143,7 +143,7 @@
         <h3 data-premium="liquidGlass">Material</h3>
         <div class="seg" id="materialPick"><button data-v="classic">Classic</button><button data-v="glass">Liquid Glass</button><button data-v="starry">Starry Night</button></div>
         <p class="hint" style="margin:6px 0 0">Liquid Glass has blue light and movement; Starry Night adds a slowly turning illustrated sky and shooting stars.</p>
-        <div id="glassTint" style="display:none"><h3>Glass tint</h3><div class="seg" id="tintPick"><button data-v="dark">Dark blue</button><button data-v="light">Light blue</button></div></div>
+        <div id="glassTint" style="display:none"><h3>Glass tint</h3><div class="seg" id="tintPick"><button data-v="dark">Dark blue</button><button data-v="light">Frosted</button></div></div>
         <h3>Corner shape</h3>
         <div class="row"><div class="grow"><div class="t">Corners</div><div class="d">Choose sharper or rounder edges for widgets and the top pill.</div></div><input type="range" id="corners" min="0" max="4" step="1" /><span id="cornersVal" class="muted" style="min-width:62px;text-align:right"></span></div>
         <div id="classicColors">
@@ -331,6 +331,7 @@
           <div class="btns" style="margin:0"><button class="btn" id="codexInstall">Install</button><button class="btn" id="codexLogin">Sign in</button><button class="btn ghost" id="codexCheck">Check</button></div></div>
         <div class="row"><div class="grow"><div class="t">Setup guide</div><div class="d">The welcome tour: what everything does, and connecting Claude.</div></div><button class="btn" id="rerunSetup">Open</button></div>
         <div class="row"><div class="grow"><div class="t">Restart Cloak</div><div class="d">Closes and reopens Cloak, for example after an update. Your tasks, notes, chat and widgets are kept.</div></div><button class="btn" id="restartApp">Restart</button></div>
+        <div class="row"><div class="grow"><div class="t">Shut down Cloak</div><div class="d">Closes Cloak completely and frees the memory it uses. Nothing is lost; open Cloak again from the Start menu whenever you want it back.</div></div><button class="btn" id="quitApp">Shut down</button></div>
         <h3>About</h3>
         <p class="hint"><b id="version">Cloak</b> runs Claude through the Claude Code CLI on this computer (with your Claude subscription or your own Anthropic API key), or ChatGPT through OpenAI's Codex CLI with your ChatGPT account.</p>
       </section>

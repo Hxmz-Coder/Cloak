@@ -235,8 +235,18 @@ function applyMode() {
   const mode = activeMode();
   writeInstructions();
   broadcast("mode-changed", { id: mode.id, name: mode.name, shortcuts: mode.shortcuts });
-  chat?.warm();
+  rewarmChat();
   syncListenToMode();
+}
+// The chat's Claude process (about 180 MB) runs only while you're chatting: it starts when the chat bar opens, and
+// is put away after a while without use. The conversation continues where it was the next time.
+const CHAT_REST_AFTER_MS = 10 * 60_000;
+let chatUsedAt = 0;
+function warmChat() { chatUsedAt = Date.now(); chat?.warm(); }
+// A setting changed: restart the process with it, but only if one is running (otherwise the next message picks it up).
+function rewarmChat() { if (chat?.proc) chat.warm(); }
+function restIdleChat() {
+  if (chat?.proc && !chat.turn && Date.now() - chatUsedAt > CHAT_REST_AFTER_MS) chat.kill();
 }
 function setActiveMode(id) {
   if (!getModes().some((m) => m.id === id)) return false;
@@ -341,7 +351,8 @@ function defaultBounds(name) {
     return { x, y: workArea.y + 64, width: w, height: h };
   }
   // Custom widgets: start on the left, cascading so new ones don't stack exactly.
-  const n = Object.keys(panels).filter((k) => !PANELS[k]).length;
+  const customs = widgets.list().filter((w) => !PANELS[w.id]).map((w) => w.id);
+  const n = customs.includes(name) ? customs.indexOf(name) : customs.length;
   return { x: workArea.x + 24 + (n % 5) * 28, y: workArea.y + 64 + (n % 5) * 28, width: w, height: h };
 }
 function savedBounds(name) {
@@ -390,7 +401,7 @@ function createPanel(name) {
   win.webContents.on("render-process-gone", (_e, d) => {
     if (d.reason === "clean-exit" || panels[name] !== win) return;
     destroyPanel(name);
-    if (name === "listen" || name === "talk") { createPanel(name); syncListenToMode(); } // they keep running in the background
+    if (name === "listen" || name === "talk") syncListenToMode(); // rebuilt right away if it was listening or talking
   });
   panels[name] = win;
   return win;
@@ -425,7 +436,46 @@ function notifyPanels() {
   notifyTimer = setTimeout(() => widget?.webContents.send("panels-changed", panelList()), 50);
 }
 // Panels that Ctrl+Shift+Space brings up: Tasks, Notes and your custom widgets, unless you turned one off.
-const hotkeyPanels = () => Object.keys(panels).filter((n) => !panelSpec(n)?.standalone && loadConfig().panelEnabled[n] !== false);
+// (Panels are only loaded while they're in use, so this goes by what exists, not by which windows are open.)
+const allPanelNames = () => ["tasks", "notes", "listen", "talk", ...widgets.list().filter((w) => !PANELS[w.id]).map((w) => w.id)];
+const hotkeyPanels = () => allPanelNames().filter((n) => loadConfig().panelEnabled[n] !== false);
+
+// ---------- memory: only keep a panel's page loaded while it's needed ----------
+// Every panel is its own page process (60-90 MB each). They're created the first time they're shown, and a panel
+// that has sat hidden for a few minutes is unloaded again, unless it's doing something in the background.
+const UNLOAD_HIDDEN_AFTER_MS = 3 * 60_000;
+const hiddenSince = new Map(); // name -> when it was first seen hidden
+const backgroundCache = new Map(); // widget id -> { mtime, bg }
+// A custom widget that talks to the pill, pops notifications or runs focus sessions (a Pomodoro) works while hidden.
+function runsInBackground(id) {
+  try {
+    const file = widgets.indexFile(id);
+    const mtime = fs.statSync(file).mtimeMs;
+    const hit = backgroundCache.get(id);
+    if (hit && hit.mtime === mtime) return hit.bg;
+    const bg = /pill\s*\.\s*(notify|setStatus)|overlay\s*\.\s*focus\s*\(/.test(fs.readFileSync(file, "utf8"));
+    backgroundCache.set(id, { mtime, bg });
+    return bg;
+  } catch { return false; }
+}
+function keepLoaded(name) {
+  if (name === "listen") return !!listener?.listening || !!listener?.engine || !!listener?.manual;
+  if (name === "talk") return !!talker?.active || (!!talker && talker.status !== "off");
+  if (name === "settings") return building;
+  if (!panelSpec(name)?.custom) return false;
+  return runsInBackground(name) || (loadConfig().pill.widgets || []).includes(name) || (focus?.sessions?.get(name) || 0) > Date.now();
+}
+function unloadIdlePanels() {
+  const now = Date.now();
+  for (const name of Object.keys(panels)) {
+    const w = panels[name];
+    if (!usable(w)) continue;
+    if (w.isVisible() || panelHideTimers.has(name) || capturing || keepLoaded(name)) { hiddenSince.delete(name); continue; }
+    if (!hiddenSince.has(name)) hiddenSince.set(name, now);
+    else if (now - hiddenSince.get(name) >= UNLOAD_HIDDEN_AFTER_MS) { hiddenSince.delete(name); destroyPanel(name); }
+  }
+  for (const name of hiddenSince.keys()) if (!panels[name]) hiddenSince.delete(name);
+}
 const anyPanelVisible = () => Object.keys(panels).some((n) => !panelSpec(n)?.standalone && isShowing(n));
 function showPanel(name, focus) {
   const w = panelWindow(name);
@@ -510,7 +560,7 @@ function showOverview(names) {
 // repaint (a graphics reset during sleep can leave see-through windows blank). Same for the top widget.
 function recoverWindows() {
   for (const name of Object.keys(panels)) {
-    if (!usable(panels[name])) { destroyPanel(name); if (name === "listen" || name === "talk") { createPanel(name); syncListenToMode(); } }
+    if (!usable(panels[name])) { destroyPanel(name); if (name === "listen" || name === "talk") syncListenToMode(); }
     else if (panels[name].isVisible()) panels[name].webContents.invalidate();
   }
   if (widget && !widget.isDestroyed()) {
@@ -558,7 +608,7 @@ async function captureScreen() {
     const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
     return src ? src.thumbnail.toPNG().toString("base64") : null;
   } finally {
-    wereVisible.forEach((n) => panels[n].showInactive());
+    wereVisible.forEach((n) => panels[n]?.showInactive());
     focusWidget();
     capturing = false;
   }
@@ -870,6 +920,7 @@ ipcMain.on("chat-finished", (_e, { watching, text, approvals }) => {
 ipcMain.handle("set-notify", (_e, patch) => {
   const next = { ...notifyCfg(), ...patch };
   saveConfig({ notify: next });
+  widget?.webContents.send("sound-changed", next.sound !== false); // the bar's mute button follows
   buildTray();
   return next;
 });
@@ -881,7 +932,7 @@ function pauseNotifications(minutes) {
 }
 
 // ---------- IPC ----------
-ipcMain.on("set-mode", (_e, mode, size, busy) => placeWidget(mode, size, busy));
+ipcMain.on("set-mode", (_e, mode, size, busy) => { placeWidget(mode, size, busy); if (mode !== "pill" && mode !== "notify") warmChat(); });
 ipcMain.on("focus", () => focusWidget());
 ipcMain.on("hide-widget", () => { saveConfig({ mainHidden: true }); widget.hide(); });
 ipcMain.on("toggle-panel", (_e, name) => togglePanel(name));
@@ -916,7 +967,7 @@ ipcMain.on("write-clipboard", (_e, text) => clipboard.writeText(text));
 ipcMain.handle("get-config", () => {
   const cfg = loadConfig();
   const mode = activeMode();
-  return { shortcuts: mode.shortcuts, mode: { id: mode.id, name: mode.name }, memoryEnabled: cfg.memoryEnabled, pill: cfg.pill, widgetStatus, panels: panelList(), aiName: aiName() };
+  return { soundOn: notifyCfg().sound !== false, shortcuts: mode.shortcuts, mode: { id: mode.id, name: mode.name }, memoryEnabled: cfg.memoryEnabled, pill: cfg.pill, widgetStatus, panels: panelList(), aiName: aiName() };
 });
 
 // Folder button: every widget in a menu, plus open/hide all.
@@ -925,6 +976,8 @@ ipcMain.on("widgets-menu", () => {
   Menu.buildFromTemplate([
     ...list.map((p) => ({ label: p.label, type: "checkbox", checked: p.visible, click: () => togglePanel(p.name) })),
     { type: "separator" },
+    { label: "Pin to bar", submenu: list.map((p) => ({ label: p.label, type: "checkbox", checked: p.pinned, click: () => setPinned(p.name, !p.pinned) })) },
+    { type: "separator" },
     { label: "Open all", click: () => showOverview(list.map((p) => p.name)) },
     { label: "Hide all", click: () => list.forEach((p) => hidePanel(p.name)) },
     { type: "separator" },
@@ -932,6 +985,7 @@ ipcMain.on("widgets-menu", () => {
   ]).popup({ window: widget });
 });
 // Open-all button: fills in any closed widgets, or hides them when all are open. The chat bar stays as it is.
+ipcMain.on("pin-widget", (_e, name, on) => setPinned(name, !!on));
 ipcMain.on("toggle-all-panels", () => {
   const list = panelList();
   if (list.length && list.every((p) => p.visible)) list.forEach((p) => hidePanel(p.name));
@@ -1057,14 +1111,14 @@ ipcMain.handle("get-settings", () => {
 // Simple on/off and list settings.
 ipcMain.handle("set-setting", (_e, key, value) => {
   if (key === "memoryEnabled" || key === "autoScan" || key === "notesSync") saveConfig({ [key]: !!value });
-  else if (key === "autoAllow" && Array.isArray(value)) { saveConfig({ autoAllow: value.map(String) }); chat.warm(); }
-  else if (key === "chatSpeed" && CHAT_SPEEDS[value]) { saveConfig({ chatSpeed: value }); chat.warm(); }
+  else if (key === "autoAllow" && Array.isArray(value)) { saveConfig({ autoAllow: value.map(String) }); rewarmChat(); }
+  else if (key === "chatSpeed" && CHAT_SPEEDS[value]) { saveConfig({ chatSpeed: value }); rewarmChat(); }
   else if (key === "focusChecks" && value && typeof value === "object") saveConfig({ focusChecks: { ...FOCUS_DEFAULTS, ...loadConfig().focusChecks,
     ...(typeof value.enabled === "boolean" ? { enabled: value.enabled } : {}), ...([2, 3, 5, 10].includes(value.everyMin) ? { everyMin: value.everyMin } : {}) } });
-  else if (key === "replyTone" && (value === "" || value in REPLY_TONE)) { saveConfig({ replyTone: value }); writeInstructions(); chat.warm(); }
-  else if (key === "replyStyle" && typeof value === "string") { saveConfig({ replyStyle: value.slice(0, 600) }); writeInstructions(); chat.warm(); }
-  else if (key === "chatModel" && typeof value === "string" && /^[\w.\-\[\]]{0,60}$/.test(value.trim())) { saveConfig({ chatModel: value.trim() }); chat.warm(); }
-  else if (key === "replyLength" && value in REPLY_LENGTH) { saveConfig({ replyLength: value }); writeInstructions(); chat.warm(); }
+  else if (key === "replyTone" && (value === "" || value in REPLY_TONE)) { saveConfig({ replyTone: value }); writeInstructions(); rewarmChat(); }
+  else if (key === "replyStyle" && typeof value === "string") { saveConfig({ replyStyle: value.slice(0, 600) }); writeInstructions(); rewarmChat(); }
+  else if (key === "chatModel" && typeof value === "string" && /^[\w.\-\[\]]{0,60}$/.test(value.trim())) { saveConfig({ chatModel: value.trim() }); rewarmChat(); }
+  else if (key === "replyLength" && value in REPLY_LENGTH) { saveConfig({ replyLength: value }); writeInstructions(); rewarmChat(); }
   else if (key === "openAtLogin") setOpenAtLogin(!!value);
   else return false;
   buildTray();
@@ -1170,7 +1224,21 @@ function panelList() {
     customized: isCustomized(name), canUndo: isCustomized(name) && widgets.canUndo(name),
     active: (name === "listen" && !!listener?.listening) || (name === "talk" && !!talker?.active) }));
   for (const m of widgets.list().filter((w) => !PANELS[w.id])) list.push({ name: m.id, label: m.name, description: m.description, builtin: false, canUndo: widgets.canUndo(m.id), updated: m.updated });
-  return list.map((p) => ({ ...p, enabled: cfg.panelEnabled[p.name] !== false, visible: isShowing(p.name) }));
+  const pins = effectivePins(list.map((p) => p.name), cfg);
+  return list.map((p) => ({ ...p, enabled: cfg.panelEnabled[p.name] !== false, visible: isShowing(p.name), pinned: pins.includes(p.name) }));
+}
+// Which widgets sit on the hotbar. Until you pin or unpin something, it's the first few (the rest are in the folder).
+const DEFAULT_PINNED = 3;
+function effectivePins(names, cfg = loadConfig()) {
+  if (Array.isArray(cfg.pinnedWidgets)) return names.filter((n) => cfg.pinnedWidgets.includes(n));
+  return names.length > DEFAULT_PINNED + 1 ? names.slice(0, DEFAULT_PINNED) : names;
+}
+function setPinned(name, on) {
+  const names = panelList().map((p) => p.name);
+  const cur = effectivePins(names);
+  const next = on ? [...cur.filter((n) => n !== name), name] : cur.filter((n) => n !== name);
+  saveConfig({ pinnedWidgets: names.filter((n) => next.includes(n)) });
+  notifyPanels();
 }
 ipcMain.handle("panel-enabled", (_e, name, on) => {
   saveConfig({ panelEnabled: { ...loadConfig().panelEnabled, [name]: !!on } });
@@ -1250,7 +1318,6 @@ ipcMain.handle("auth-set", (_e, { mode, apiKey }) => {
   saveConfig(patch);
   loadAuth();
   chat.kill();
-  chat.warm();
   return { ok: true, status: authStatus() };
 });
 // A tiny real request, to confirm Claude answers with the chosen sign-in.
@@ -1323,6 +1390,8 @@ ipcMain.on("open-welcome", (_e, step) => openWelcome(step));
 // Settings > General > Restart: start a fresh copy, then quit this one normally (windows close, so anything
 // half-typed in Notes is saved first).
 ipcMain.on("restart-app", () => { app.relaunch(); app.quit(); });
+// Settings > General > Shut down: closes Cloak completely (every window, Claude, the helpers) until you open it again.
+ipcMain.on("quit-app", () => app.quit());
 ipcMain.handle("welcome-done", (_e, { profile, mode }) => {
   saveConfig({ onboarded: true, profile: profile || {} });
   if (mode) setActiveMode(mode);
@@ -1377,7 +1446,6 @@ ipcMain.handle("widget-restore", (_e, id) => {
   const wasVisible = !!panels[id]?.isVisible();
   destroyPanel(id);
   widgets.remove(id);
-  createPanel(id);
   if (wasVisible) showPanel(id);
   return panelList();
 });
@@ -1515,6 +1583,7 @@ ipcMain.handle("stop", () => { chat.stop(); return true; });
 ipcMain.handle("chat-history", () => loadHistory().messages);
 
 ipcMain.handle("ask", async (_e, { text, image }) => {
+  chatUsedAt = Date.now();
   let prompt = text || "What's on my screen?";
   if (image) {
     const name = `shot-${Date.now()}.png`;
@@ -1558,10 +1627,14 @@ ipcMain.handle("scan-tasks", (_e, sources) => scanTasks(sources));
 // Listening happens while the Listen widget was started (Start in the panel) and/or while Listen mode is on.
 // Only Listen mode pops the answers up as notifications; the widget keeps them in its Responses list.
 function syncListenToMode() {
-  if (!listener || !panels.listen) return;
-  const wc = panels.listen.webContents;
-  const toPanel = (ch, data) => (wc.isLoading() ? wc.once("did-finish-load", () => wc.send(ch, data)) : wc.send(ch, data));
+  if (!listener) return;
   listener.mode = activeMode().id === "listen";
+  if ((listener.mode || listener.manual) && !usable(panels.listen)) panelWindow("listen"); // loaded only while it's needed
+  const toPanel = (ch, data) => {
+    const wc = panels.listen?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    if (wc.isLoading()) wc.once("did-finish-load", () => wc.send(ch, data)); else wc.send(ch, data);
+  };
   const talking = !!talker?.active;
   if ((listener.mode || listener.manual) && !listener.installed()) { listener.manual = false; showPanel("listen", true); }
   else if ((listener.mode || listener.manual) && hasPremium("listen")) {
@@ -1574,11 +1647,15 @@ function syncListenToMode() {
 // Talk runs while the Talk widget was started and/or Talk mode is on. It shares Listen's speech engine (your voice
 // to text) and adds the voice (text to speech).
 function syncTalk() {
-  if (!talker || !panels.talk) return;
-  const wc = panels.talk.webContents;
-  const toPanel = (ch, data) => (wc.isLoading() ? wc.once("did-finish-load", () => wc.send(ch, data)) : wc.send(ch, data));
+  if (!talker) return;
   talker.mode = activeMode().id === "talk";
   const want = talker.active && hasPremium("talk");
+  if (want && !usable(panels.talk)) panelWindow("talk"); // loaded only while it's needed
+  const toPanel = (ch, data) => {
+    const wc = panels.talk?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    if (wc.isLoading()) wc.once("did-finish-load", () => wc.send(ch, data)); else wc.send(ch, data);
+  };
   if (want && !talker.installed()) { talker.manual = false; showPanel("talk", true); toPanel("talk-state", talker.state()); return; } // "Set up Talk"
   if (want) {
     if (!listener.engine) listener.startEngine();
@@ -1901,7 +1978,7 @@ app.whenReady().then(() => {
   chat = makeChat();
   const saved = loadHistory();
   if ((saved.provider || "claude") === provider()) chat.sessionId = saved.sessionId; // continue the last conversation
-  chat.warm(); // start Claude now so the first message is quick
+  // (Claude itself starts when the chat bar opens, not here: see warmChat.)
   notesScannedText = readNotes().trim(); // only rescan notes after they change
   setInterval(autoScan, AUTO_SCAN_EVERY_MS);
   notifyState = new NotifyState(path.join(userData(), "notify-state.json"));
@@ -1919,12 +1996,12 @@ app.whenReady().then(() => {
   widgets = new WidgetStore(path.join(userData(), "widgets"));
   seedDefaultWidgets();
   setupWidgetSession();
-  createPanel("tasks");
-  createPanel("notes");
-  createPanel("listen");
-  createPanel("talk");
+  // Panels load the first time they're opened (see "memory" above). Only the ones with work to do while hidden
+  // start now: Listen/Talk if their mode is on, and widgets that notify, show on the pill or run focus sessions.
   syncListenToMode(); // Listen mode was on when Cloak closed: keep listening
-  for (const m of widgets.list()) if (!PANELS[m.id]) createPanel(m.id); // Claude's Tasks/Notes were created just above
+  for (const m of widgets.list()) if (!PANELS[m.id] && keepLoaded(m.id)) createPanel(m.id);
+  setInterval(unloadIdlePanels, 30_000);
+  setInterval(restIdleChat, 60_000);
   powerMonitor.on("resume", () => setTimeout(recoverWindows, 1500));
   powerMonitor.on("unlock-screen", () => setTimeout(recoverWindows, 500));
   app.on("child-process-gone", (_e, d) => { if (d.type === "GPU") setTimeout(recoverWindows, 1500); });

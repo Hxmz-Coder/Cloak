@@ -26,17 +26,17 @@
     const corners = Math.max(0, Math.min(4, Number.isFinite(Number(theme.corners)) ? Number(theme.corners) : 2));
     root.setProperty("--corner-scale", [0, .5, 1, 1.5, 2][corners]);
     document.documentElement.dataset.corners = String(corners);
-    const rgb = glass ? (light ? [45, 85, 130] : [164, 202, 255]) : hexToRgb(theme.accent);
+    const rgb = glass ? (light ? [62, 78, 92] : [164, 202, 255]) : hexToRgb(theme.accent);
     root.setProperty("--accent", `rgb(${rgb.join(",")})`);
     root.setProperty("--accent-rgb", rgb.join(", "));
     root.setProperty("--accent-2", `rgb(${mix(rgb, [255, 255, 255], 0.3).join(",")})`);
     // Dark text on light accents, light text on dark ones.
     root.setProperty("--on-accent", luminance(rgb) > 0.28 ? "#1a1210" : "#ffffff");
     // Some windows (Settings, Welcome) are always fully opaque so they stay easy to read.
-    const a = document.documentElement.hasAttribute("data-opaque") ? 1 : glass ? (light ? 0.82 : 0.74) : Math.min(1, Math.max(0.3, Number(theme.opacity) || 0.95));
+    const a = document.documentElement.hasAttribute("data-opaque") ? 1 : glass ? (light ? 0.66 : 0.74) : Math.min(1, Math.max(0.3, Number(theme.opacity) || 0.95));
     root.setProperty("--bg-alpha", String(a));
     root.setProperty("--native-scheme", glass && light ? "light" : "dark");
-    root.setProperty("--bg-rgb", (starry ? [0, 0, 0] : glass ? (light ? [214, 234, 252] : [12, 30, 64]) : hexToRgb(theme.background || "#161413")).join(", "));
+    root.setProperty("--bg-rgb", (starry ? [0, 0, 0] : glass ? (light ? [226, 232, 234] : [12, 30, 64]) : hexToRgb(theme.background || "#161413")).join(", "));
     // The mark: "cloak" (default), "classic" or "custom" (a picture you chose, as a data: URL).
     const icon = theme.icon === "custom" && theme.iconData ? "custom" : theme.icon === "classic" ? "classic" : theme.icon === "ring" ? "ring" : "cloak";
     document.documentElement.dataset.icon = icon;

@@ -162,23 +162,25 @@ const ICONS = {
   folder: '<svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg>',
   all: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
 };
-const MAX_DIRECT = 3; // more widgets than this: the rest go in the folder
 function renderWidgetButtons(panels) {
   const box = $("wbtns");
   box.innerHTML = "";
-  const direct = panels.length > MAX_DIRECT + 1 ? panels.slice(0, MAX_DIRECT) : panels;
+  const direct = panels.filter((p) => p.pinned);
+  const rest = panels.filter((p) => !p.pinned);
   for (const p of direct) {
     const b = document.createElement("button");
     b.className = `icon-btn wb${p.visible ? " on" : ""}${p.active ? " rec" : ""}`;
     b.title = p.label;
     b.innerHTML = ICONS[p.name] || `<span class="letter">${esc(p.label.trim().charAt(0).toUpperCase())}</span>`;
     b.onclick = () => window.overlay.togglePanel(p.name);
+    b.oncontextmenu = (e) => { e.preventDefault(); window.overlay.pinWidget(p.name, false); }; // right-click: unpin
+    b.title = `${p.label} (right-click to unpin)`;
     box.appendChild(b);
   }
-  if (direct.length < panels.length) {
+  if (rest.length) {
     const f = document.createElement("button");
-    f.className = `icon-btn wb${panels.slice(MAX_DIRECT).some((p) => p.visible) ? " on" : ""}`;
-    f.title = `${panels.length - direct.length} more widgets`;
+    f.className = `icon-btn wb${rest.some((p) => p.visible) ? " on" : ""}`;
+    f.title = `${rest.length} more widgets (pin them to the bar from here)`;
     f.innerHTML = ICONS.folder;
     f.onclick = () => window.overlay.widgetsMenu();
     box.appendChild(f);
@@ -465,7 +467,33 @@ $("send").onclick = () => submit();
 $("shotBtn").onclick = async () => { const s = await capture(); if (s) setShot(s); openAndFocus(mode === "pill" ? "bar" : mode); };
 $("hideBtn").onclick = () => { setPinned(false); setMode("pill"); window.overlay.hideWidget(); };
 $("clearShot").onclick = () => setShot(null);
+// Ctrl+V with an image on the clipboard (a screenshot from Snipping Tool, Win+Shift+S, a browser...) attaches it.
+// Redrawn through a canvas so any format (bmp, jpg, webp) goes out as the PNG the chat expects.
+document.addEventListener("paste", (e) => {
+  if (mode === "edit" || busy) return;
+  const file = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"))?.getAsFile();
+  if (!file) return; // plain text pastes as usual
+  e.preventDefault();
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext("2d").drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    setShot(c.toDataURL("image/png").split(",")[1]);
+    openAndFocus(mode === "pill" ? "bar" : mode);
+  };
+  img.onerror = () => URL.revokeObjectURL(url);
+  img.src = url;
+});
 $("pinBtn").onclick = () => setPinned(!pinned);
+function showSound(on) {
+  $("soundBtn").classList.toggle("muted", !on);
+  $("soundBtn").title = on ? "Mute notification sounds" : "Notification sounds are muted (click to turn on)";
+}
+$("soundBtn").onclick = () => window.overlay.setNotify({ sound: $("soundBtn").classList.contains("muted") });
+window.overlay.onSoundChanged(showSound);
 // New chat: the + in the header, or the link above the conversation.
 async function newChat() {
   if (busy) return;
@@ -582,6 +610,7 @@ $("edReset").onclick = async () => {
 (async () => {
   const cfg = await window.overlay.getConfig();
   shortcuts = cfg.shortcuts;
+  showSound(cfg.soundOn !== false);
   activeModeInfo = cfg.mode || activeModeInfo;
   $("modeName").textContent = activeModeInfo.name;
   pillCfg = cfg.pill;

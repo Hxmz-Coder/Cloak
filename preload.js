@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld("overlay", {
   onWidgetStatus: on("widget-status"),
   onPanelsChanged: on("panels-changed"),
   widgetsMenu: () => ipcRenderer.send("widgets-menu"),
+  pinWidget: (name, on) => ipcRenderer.send("pin-widget", name, on),
   toggleAllPanels: () => ipcRenderer.send("toggle-all-panels"),
   onOpenChat: on("open-chat"),
   chatFinished: (info) => ipcRenderer.send("chat-finished", info),
@@ -139,6 +140,7 @@ contextBridge.exposeInMainWorld("overlay", {
   openExternal: (url) => ipcRenderer.send("open-external", url),
   openWelcome: (step) => ipcRenderer.send("open-welcome", step),
   restartApp: () => ipcRenderer.send("restart-app"),
+  quitApp: () => ipcRenderer.send("quit-app"),
   setProvider: (p) => ipcRenderer.invoke("set-provider", p),
   codexStatus: () => ipcRenderer.invoke("codex-status"),
   installCodex: () => ipcRenderer.send("install-codex"),
@@ -152,6 +154,7 @@ contextBridge.exposeInMainWorld("overlay", {
   getTheme: () => ipcRenderer.invoke("get-theme"),
   onTheme: on("theme"),
   onPillChanged: on("pill-changed"),
+  onSoundChanged: on("sound-changed"),
   onShortcutsChanged: on("shortcuts-changed"),
 
   // settings

@@ -81,6 +81,7 @@
   .attach img { height: 30px; border-radius: 5px; border: 1px solid var(--border); }
   #chatArea { flex: 1; min-height: 0; flex-direction: column; border-top: 1px solid var(--border); }
   body:not([data-mode="chat"]) #chatArea { display: none; }
+  #soundBtn .off-ic { display: none; } #soundBtn.muted .on-ic { display: none; } #soundBtn.muted .off-ic { display: inline; } #soundBtn.muted { color: var(--faint); }
   .logbar { display: flex; align-items: center; padding: 6px 14px 0; font-size: 11.5px; color: var(--faint); flex-shrink: 0; }
   .usage { margin-left: 10px; font-variant-numeric: tabular-nums; }
   .usage:empty { display: none; }
@@ -215,6 +216,8 @@
       <div class="sep"></div>
       <button class="icon-btn" id="pinBtn" title="Keep open">
         <svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 16v5"/></svg></button>
+      <button class="icon-btn" id="soundBtn" title="Mute notification sounds">
+        <svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on-ic" d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11"/><path class="off-ic" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
       <button class="icon-btn" id="settingsBtn" title="Settings">
         <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
       <button class="icon-btn" id="hideBtn" title="Hide (your show/hide shortcut brings it back)">
