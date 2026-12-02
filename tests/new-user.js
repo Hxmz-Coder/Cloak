@@ -508,6 +508,34 @@ const SCENARIOS = {
     check("recap gives an answer or a friendly message", (r.ok && r.text.length > 20) || (r.ok === false && /activity|memory/i.test(r.error)), r.error || r.text);
   },
 
+  // Tasks and notes changed by talking to the chat bar.
+  async "chat-edits"() {
+    await call("welcome-done", { profile: {}, mode: "general" });
+    toggleAll(); await wait(1500);
+    await call("notes-set", "Shopping\n- milk\n- eggs\n");
+    for (const it of [{ title: "Finish chem lab report", category: "homework", due: iso(2) }, { title: "Email Prof Lee about the extension", category: "email" }, { title: "Buy poster board", category: "other" }])
+      await call("tasks-add", it);
+    const get = async (re) => (await call("tasks-list")).find((t) => re.test(t.title));
+    let r = await ask("I finished the chem lab report, check it off");
+    check("chat: marks a task done", (await get(/chem lab/i))?.done === true && r.tasksChanged?.length, r.error || r.text);
+    check("chat: no edit block shown in the reply", !/task-edit|```/.test(r.text), r.text);
+    r = await ask("move the email to prof lee to friday at 3pm and rename it to Email Professor Lee");
+    const lee = await get(/lee/i);
+    check("chat: renames and reschedules a task", lee && /professor lee/i.test(lee.title) && new Date(`${lee.due}T12:00`).getDay() === 5 && lee.time === "15:00", JSON.stringify(lee) + " " + (r.error || r.text));
+    r = await ask("delete the poster board task");
+    check("chat: deletes a task", !(await get(/poster/i)), r.error || r.text);
+    r = await ask("oops, I didn't actually finish the chem lab, put it back");
+    check("chat: undoes a done task", (await get(/chem lab/i))?.done === false, r.error || r.text);
+    r = await ask("add bread to my notes");
+    const notes = await call("notes-get");
+    check("chat: adds to notes and keeps what was there", /bread/i.test(notes) && /milk/.test(notes) && /eggs/.test(notes) && r.notesChanged, notes);
+    r = await ask("take eggs off my notes");
+    const notes2 = await call("notes-get");
+    check("chat: removes a line from notes", !/eggs/i.test(notes2) && /milk/.test(notes2) && /bread/i.test(notes2), notes2);
+    r = await ask("what's 2+2?");
+    check("chat: plain questions don't touch notes or tasks", !r.notesChanged && !r.tasksChanged?.length && (await call("notes-get")) === notes2, r.text);
+  },
+
   // Claude builds a mode and a widget for a new user.
   async "builders"() {
     await call("welcome-done", { profile: {}, mode: "general" });
@@ -835,7 +863,7 @@ const SCENARIOS = {
     check("new chat forgets the old conversation", r.ok && /\bno\b/i.test(r.text), r.text);
   },
 };
-function SCENARIO_NAMES() { return ["first-run", "notifications", "chatgpt", "listen", "talk", "student", "practice", "writer-coder", "actions", "notes", "builders", "edge-cases"]; }
+function SCENARIO_NAMES() { return ["first-run", "notifications", "chatgpt", "listen", "talk", "student", "practice", "writer-coder", "actions", "notes", "chat-edits", "builders", "edge-cases"]; }
 
 // ---------- run ----------
 app.whenReady().then(async () => {

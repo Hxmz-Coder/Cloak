@@ -281,6 +281,19 @@ function showReply(el, res) {
     t.textContent = `Added ${res.tasksAdded.length} task${res.tasksAdded.length > 1 ? "s" : ""} to your list`;
     meta.appendChild(t);
   }
+  if (res.tasksChanged?.length) {
+    const t = document.createElement("span");
+    t.className = "added";
+    t.textContent = res.tasksChanged.length === 1 ? res.tasksChanged[0] : `Changed ${res.tasksChanged.length} tasks`;
+    t.title = res.tasksChanged.join("\n");
+    meta.appendChild(t);
+  }
+  if (res.notesChanged) {
+    const n = document.createElement("span");
+    n.className = "added";
+    n.textContent = "Updated your notes";
+    meta.appendChild(n);
+  }
   if (res.remembered?.length) {
     const r = document.createElement("span");
     r.className = "added";

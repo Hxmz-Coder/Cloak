@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld("overlay", {
   setNotes: (text) => ipcRenderer.invoke("notes-set", text),
   syncNotesNow: () => ipcRenderer.invoke("notes-sync-now"),
   onNotesSync: on("notes-sync"),
+  onNotesChanged: on("notes-changed"), // the AI changed them from the chat bar
 
   // modes
   getModes: () => ipcRenderer.invoke("get-modes"),

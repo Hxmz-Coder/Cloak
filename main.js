@@ -9,7 +9,7 @@ const { ChatSession } = require("./lib/chat");
 const { WEB_SEARCH_POLICY } = require("./lib/web-search");
 const { TOOLS, AUTO_ALLOWED, describeDenial } = require("./lib/permissions");
 const { ScreenMemory } = require("./lib/memory");
-const { TaskStore, extractTaskBlocks, scanSchema } = require("./lib/tasks");
+const { TaskStore, extractTaskBlocks, extractTaskEdits, scanSchema } = require("./lib/tasks");
 const { MemoryStore, extractMemoryBlocks } = require("./lib/memories");
 const { recall } = require("./lib/memory-recall");
 const { Listener } = require("./lib/listen");
@@ -91,10 +91,16 @@ ${WEB_SEARCH_POLICY}
 Screenshots: when the user's message lists screenshot paths, open them with the Read tool before answering.
 
 Task list: the user has a task list widget. To add tasks to it, put a fenced code block with the language "tasks" in your reply, one task per line as "category | title | due | time", where category is homework, email, unfinished or other, due is an optional YYYY-MM-DD date, and time is an optional 24-hour HH:MM (only with a due date). Put dates and times in those fields, not in the title. Example: "homework | Study for biology quiz | 2026-10-17 | 16:00". The widget removes the block and adds the tasks. Add tasks when the user asks, or when you notice something they clearly need to do later. Don't add duplicates of their open tasks.
+To change tasks already on the list (the widget context shows each one's id), put a fenced code block with the language "task-edit" in your reply, one change per line:
+done | <id>   (mark it done)
+undo | <id>   (put a finished task back on the list)
+delete | <id>
+edit | <id> | title: <new title> | due: <YYYY-MM-DD or none> | time: <HH:MM or none> | category: <category>   (include only the fields that change)
+Do this whenever the user asks to finish, check off, rename, reschedule, move or remove tasks, then confirm in one short line. If it's unclear which task they mean, ask.
 
 Memory: the user can ask you to remember things. What they've asked you to remember is listed in the widget context with each message; use it. To save something new (when they ask you to remember it, or tell you a lasting fact or preference about themselves), put a fenced code block with the language "memory" in your reply, one fact per line, each a complete sentence that makes sense on its own later (e.g. "The user's biology exam is on Friday, October 23 at 3 PM."). The widget removes the block and saves it. Mention briefly that you'll remember it. Never save passwords or other secrets. Files the user saved to memory are listed there too, each with a summary and its path: open one with the Read tool when you need more than the summary. When the user asks you to recall memory, use the memory-first lookup in widget context; if it cannot answer, search normally for public information when useful, but never invent a missing personal memory.
 
-Notes: the user keeps personal notes in a notes widget. They are the user's own writing; you only see them when they're included in a message. Never rewrite or "submit" them.
+Notes: the user keeps personal notes in a notes widget. They are the user's own writing; they're included in the widget context when the user mentions their notes. Only change them when the user asks. To add lines to the end, put a fenced code block with the language "notes-add" in your reply containing exactly the text to add. To change or remove something already there, put a fenced code block with the language "notes" containing the complete new notes (everything, not just the changed part; keep the rest exactly as it was). The widget removes the block and updates the notes.
 
 Style: concise and direct. Use short markdown (bullets, code blocks) when it helps.`;
 
@@ -694,8 +700,10 @@ async function chatTurn(prompt, { display = null, image = false, extraAllowed = 
     catch { recalled = "Memory lookup is unavailable. Check the saved memories below; if they don't answer, search normally for public information, or say a missing personal detail isn't saved."; }
   }
   const heard = listenContext(5);
+  const notesWanted = /\bnotes?\b|notepad/i.test(display || prompt);
   const visibleWidgets = panelList().filter((p) => p.visible).map((p) => p.label);
-  const context = `[Widget context. Mode: ${activeMode().name}. Now: ${todayLine()}, ${new Date().toLocaleTimeString()}. Visible widgets: ${visibleWidgets.length ? visibleWidgets.join(", ") : "none"}. Open tasks:\n${tasks.summary()}` +
+  const context = `[Widget context. Mode: ${activeMode().name}. Now: ${todayLine()}, ${new Date().toLocaleTimeString()}. Visible widgets: ${visibleWidgets.length ? visibleWidgets.join(", ") : "none"}. Tasks:\n${tasks.forChat()}` +
+    (notesWanted ? `\nThe user's notes (Notes widget):\n${readNotes().slice(0, 6000) || "(empty)"}` : "") +
     (remembered ? `\nThings the user asked you to remember:\n${remembered}` : "") +
     (recalled ? `\n${recalled}` : "") +
     (heard ? `\nListen is on. What's been playing on the user's computer (last few minutes, transcribed):\n${heard}` : "") + "]" +
@@ -731,14 +739,33 @@ async function chatTurn(prompt, { display = null, image = false, extraAllowed = 
   const learned = facts.length && hasPremium("memory") ? memories.add(facts, "claude") : [];
   const { text: cleaned, items } = extractTaskBlocks(noMemory);
   const added = items.length ? tasks.add(items, "claude") : []; // the reply says so (and the answer notification, if you're away)
+  const { text: noEdits, edits } = extractTaskEdits(cleaned);
+  const tasksChanged = edits.length ? tasks.applyEdits(edits) : [];
+  const { text: final, changed: notesChanged } = applyNotesBlocks(noEdits);
 
   pendingApprovals = new Map();
   const approvals = (json.permission_denials || []).map((d, i) => (d.codex ? codex.describeCodexRequest(d) : describeDenial(d, i)));
   for (const a of approvals) pendingApprovals.set(a.id, a);
-  const shown = approvals.length ? tidyBlockedText(cleaned) : cleaned;
+  const shown = approvals.length ? tidyBlockedText(final) : final;
   history.push({ role: "bot", text: shown, time: Date.now() });
   saveHistory(history);
-  return { ok: true, text: shown, approvals, tasksAdded: added.map((t) => t.title), remembered: learned.map((m) => m.text) };
+  return { ok: true, text: shown, approvals, tasksAdded: added.map((t) => t.title), tasksChanged, notesChanged, remembered: learned.map((m) => m.text) };
+}
+
+// ```notes-add (append) and ```notes (replace everything) blocks from a chat reply. The Notes widget updates.
+function applyNotesBlocks(text) {
+  let notes = null;
+  const cleaned = text.replace(/```notes(-add)?[ \t]*\n([\s\S]*?)```/g, (_, add, body) => {
+    const current = notes ?? readNotes();
+    const lines = body.replace(/\s+$/, "");
+    notes = add ? current.replace(/\s+$/, "") + (current.trim() ? "\n" : "") + lines + "\n" : lines + "\n";
+    return "";
+  });
+  if (notes === null) return { text, changed: false };
+  fs.writeFileSync(notesPath(), notes);
+  panels.notes?.webContents.send("notes-changed", notes);
+  if (loadConfig().notesSync !== false) scheduleNotesSync();
+  return { text: cleaned.replace(/\n{3,}/g, "\n\n").trim(), changed: true };
 }
 
 // The CLI tells Claude "no prompt could be shown", and Claude tends to repeat that. The widget's Allow
