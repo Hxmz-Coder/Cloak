@@ -12,7 +12,7 @@ const { ScreenMemory } = require("./lib/memory");
 const { TaskStore, extractTaskBlocks, extractTaskEdits, scanSchema } = require("./lib/tasks");
 const { MemoryStore, extractMemoryBlocks } = require("./lib/memories");
 const { recall } = require("./lib/memory-recall");
-const { Listener } = require("./lib/listen");
+const { Listener, ANSWER_RULES } = require("./lib/listen");
 const { Talker } = require("./lib/talk");
 const launcher = require("./lib/launcher");
 const { FocusChecker, FOCUS_DEFAULTS } = require("./lib/focus");
@@ -1730,6 +1730,27 @@ function makeTalker() {
     config: () => loadConfig(),
   });
 }
+// Listen's answers: one warm Haiku session (no start-up wait per question) whose system prompt holds the rules
+// and the user's memory, including saved files' notes. It restarts by itself when memory changes.
+let listenChat = null;
+function makeListenChat() {
+  const dir = path.join(userData(), "listen-chat");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "system-prompt.txt");
+  let last = "";
+  const chat = new ChatSession(() => {
+    const remembered = hasPremium("memory") ? memories.context({ notes: true }) : "";
+    const text = ANSWER_RULES + (remembered ? `
+
+What the user saved to memory (facts, and their saved files' contents):
+${remembered}` : "");
+    // Memory changed: a fresh conversation, since a resumed one keeps the old system prompt.
+    if (text !== last) { fs.writeFileSync(file, text); last = text; chat.sessionId = null; }
+    return { cwd: dir, tools: "WebSearch", allowedTools: ["WebSearch"], addDirs: [], systemPromptFile: file, model: "haiku", effort: "low",
+      memory: text.length + ":" + text.slice(-200), auth: authSignature() };
+  });
+  return chat;
+}
 // What's been playing on the computer lately, for the chat's context while Listen is on.
 const listenContext = (minutes) => (listener?.listening ? listener.recent(minutes, 3000) : "");
 function makeListener() {
@@ -1742,6 +1763,7 @@ function makeListener() {
       ...opts }),
     aiError: (t) => aiError(t),
     memories: () => (hasPremium("memory") ? memories.context({ notes: true }) : ""),
+    answerChat: () => (provider() === "claude" ? (listenChat ||= makeListenChat()) : null),
     recall: async (question) => hasPremium("memory") ? (await recall(question, memories, runAI, { cwd: workDir() }))?.context || "" : "",
     today: () => todayLine(),
     addTasks: (items) => {

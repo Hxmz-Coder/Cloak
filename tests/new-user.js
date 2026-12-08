@@ -703,9 +703,12 @@ const SCENARIOS = {
     await call("set-active-mode", "listen");
     await wait(1500);
     check("Listen mode listens", (await call("listen-status")).listening && (await call("listen-status")).mode && (await js(lp, `return !!capture`)));
+    const askedAt = Date.now();
     listen().addTranscript("Okay, next one. Does anyone know the capital of France?");
     let pop = null;
     for (let i = 0; i < 45; i++) { await wait(1000); const n = await island(); if (n.on && /France/.test(n.title)) { pop = n; break; } }
+    transcript.push({ label: "listen mode answer time", a: `${((Date.now() - askedAt) / 1000).toFixed(1)}s: ${pop?.body}` });
+    check("the answer pops up within 8 seconds", pop && Date.now() - askedAt < 8000, `${Date.now() - askedAt} ms`);
     check("in Listen mode the answer pops up to read out", pop && /^Q:/.test(pop.title) && /Paris/.test(pop.body) && pop.body.length < 120, JSON.stringify(pop));
     check("the pop-up has a Copy button", await js(w, `return !!document.querySelector('#nActions [data-act="copy"]')`));
     await clearIsland();
@@ -752,6 +755,11 @@ const SCENARIOS = {
     let ans3 = null;
     for (let i = 0; i < 45 && !ans3; i++) { await wait(2000); ans3 = (await call("listen-status")).feed.find((f) => f.kind === "answer" && /notebooks/i.test(f.q)); }
     check("Listen answers from a saved file", ans3 && /Monday/i.test(ans3.text), JSON.stringify(ans3));
+    listen().addTranscript("Okay, so in your own words, why do you think people should bother voting in local elections?");
+    let ans4 = null;
+    for (let i = 0; i < 45 && !ans4; i++) { await wait(1000); ans4 = (await call("listen-status")).feed.find((f) => f.kind === "answer" && /local elections/i.test(f.q)); }
+    transcript.push({ label: "listen opinion answer", a: ans4?.text });
+    check("opinion answers sound like a person: short, first person, no AI filler", ans4 && ans4.text.length < 400 && !/as an ai|great question|the answer is|^\s*[-•]/i.test(ans4.text) && /\b(I|I'm|I'd|my|we)\b/.test(ans4.text), JSON.stringify(ans4));
     r = await ask("Where and when is my biology final exam?");
     check("the chat answers from the saved PDF", r.ok && /B214/.test(r.text) && /December 12|Dec\.? 12/i.test(r.text), r.text || r.error);
     const bad = await call("memory-files-add", [path.join(profile, "config.json").replace(/json$/, "exe")]);
