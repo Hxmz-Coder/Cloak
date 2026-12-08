@@ -1741,7 +1741,7 @@ function makeListener() {
         tools: "Read,WebSearch", allowedTools: ["Read", "WebSearch"], addDirs: hasPremium("memory") ? [memories.filesDir] : [] } : {}),
       ...opts }),
     aiError: (t) => aiError(t),
-    memories: () => (hasPremium("memory") ? memories.context() : ""),
+    memories: () => (hasPremium("memory") ? memories.context({ notes: true }) : ""),
     recall: async (question) => hasPremium("memory") ? (await recall(question, memories, runAI, { cwd: workDir() }))?.context || "" : "",
     today: () => todayLine(),
     addTasks: (items) => {
@@ -1840,14 +1840,18 @@ function addMemoryFiles(paths) {
   return { files: memories.files, errors };
 }
 // The AI reads the file once and writes what it's about plus the key facts; that summary goes with every message.
+// It also keeps condensed notes of the whole file, which Listen answers from (a summary loses a study guide's details).
 const FILE_SUMMARY_SCHEMA = {
   type: "object",
-  properties: { summary: { type: "string", description: "What the file is, then its key facts, dates, names and numbers. Up to about 900 characters." } },
-  required: ["summary"], additionalProperties: false,
+  properties: {
+    summary: { type: "string", description: "What the file is, then its key facts, dates, names and numbers. Up to about 900 characters." },
+    notes: { type: "string", description: "The file's actual content in plain text, condensed but complete enough to answer questions from: every definition, argument, author, reading, date, number, formula and example. Keep the file's own wording for key terms and answers. Up to about 20,000 characters." },
+  },
+  required: ["summary", "notes"], additionalProperties: false,
 };
 async function summarizeMemoryFile(f) {
   memories.setFile(f.id, { status: "reading", error: undefined });
-  const ask = `The user saved this file so you'll remember it: "${f.name}". Write a compact summary that will be given to you in future conversations instead of the whole file: what it is (one line), then its key facts, dates, deadlines, names, numbers and anything the user would likely ask about. Up to about 900 characters.`;
+  const ask = `The user saved this file so you'll remember it: "${f.name}". Write a compact summary that will be given to you in future conversations instead of the whole file: what it is (one line), then its key facts, dates, deadlines, names, numbers and anything the user would likely ask about. Up to about 900 characters. Also write notes: the file's content condensed into plain text, keeping every fact you could be asked about.`;
   let res;
   if (provider() === "claude") {
     res = await runAI({ cwd: workDir(), prompt: `${ask}
@@ -1870,10 +1874,11 @@ ${text}
   }
   if (!memories.files.some((x) => x.id === f.id)) return; // removed meanwhile
   const err = res.error || (res.json?.is_error ? res.json.result : "");
-  let summary = res.json?.structured_output?.summary;
-  if (!err && !summary) { try { summary = JSON.parse(res.json.result).summary; } catch { summary = res.json?.result; } }
+  let out = res.json?.structured_output;
+  if (!err && !out?.summary) { try { out = JSON.parse(res.json.result); } catch { out = { summary: res.json?.result }; } }
+  const summary = out?.summary;
   if (err || !summary) memories.setFile(f.id, { status: "error", error: aiError(err || "No summary came back.") });
-  else memories.setFile(f.id, { status: "ready", summary: String(summary).trim().slice(0, 1500) });
+  else memories.setFile(f.id, { status: "ready", summary: String(summary).trim().slice(0, 1500), notes: String(out.notes || "").trim().slice(0, 30000) });
 }
 ipcMain.handle("tasks-list", () => tasks.list());
 ipcMain.handle("tasks-add", (_e, item) => tasks.add([item], "me"));
@@ -1984,7 +1989,7 @@ app.whenReady().then(() => {
   tasks = new TaskStore(path.join(userData(), "tasks.json"), (list) => broadcast("tasks-changed", list));
   focus = makeFocusChecker();
   memories = new MemoryStore(path.join(userData(), "memories.json"), (list, files) => { broadcast("memories-changed", list); broadcast("memory-files-changed", files); });
-  for (const f of memories.files) if (f.status === "pending") summarizeMemoryFile(f);
+  for (const f of memories.files) if (f.status === "pending" || (f.status === "ready" && f.notes === undefined)) summarizeMemoryFile(f);
   listener = makeListener();
   talker = makeTalker();
   listener.auto = loadConfig().listenAuto !== false;

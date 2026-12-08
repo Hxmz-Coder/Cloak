@@ -746,6 +746,12 @@ const SCENARIOS = {
     for (let i = 0; i < 90; i++) { mf = await call("memory-files-list"); if (mf[0]?.status !== "reading") break; await wait(2000); }
     check("the AI reads it and keeps a summary", mf[0]?.status === "ready" && /B214/.test(mf[0].summary), JSON.stringify(mf[0]));
     transcript.push({ label: "pdf summary", a: mf[0]?.summary || mf[0]?.error });
+    check("it also keeps notes of the whole file", /B214/.test(mf[0]?.notes || "") && /Monday/.test(mf[0]?.notes || ""), JSON.stringify(mf[0]));
+    // Listen mode answers a question from the saved file's details.
+    listen().addTranscript("Alright, a quick one about the class rules. On what day of the week are lab notebooks due?");
+    let ans3 = null;
+    for (let i = 0; i < 45 && !ans3; i++) { await wait(2000); ans3 = (await call("listen-status")).feed.find((f) => f.kind === "answer" && /notebooks/i.test(f.q)); }
+    check("Listen answers from a saved file", ans3 && /Monday/i.test(ans3.text), JSON.stringify(ans3));
     r = await ask("Where and when is my biology final exam?");
     check("the chat answers from the saved PDF", r.ok && /B214/.test(r.text) && /December 12|Dec\.? 12/i.test(r.text), r.text || r.error);
     const bad = await call("memory-files-add", [path.join(profile, "config.json").replace(/json$/, "exe")]);
