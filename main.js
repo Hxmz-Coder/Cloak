@@ -1878,7 +1878,7 @@ ${text}
   if (!err && !out?.summary) { try { out = JSON.parse(res.json.result); } catch { out = { summary: res.json?.result }; } }
   const summary = out?.summary;
   if (err || !summary) memories.setFile(f.id, { status: "error", error: aiError(err || "No summary came back.") });
-  else memories.setFile(f.id, { status: "ready", summary: String(summary).trim().slice(0, 1500), notes: String(out.notes || "").trim().slice(0, 30000) });
+  else memories.setFile(f.id, { status: "ready", summary: String(summary).trim().slice(0, 1500), notes: String(out.notes || "").trim().slice(0, 60000) });
 }
 ipcMain.handle("tasks-list", () => tasks.list());
 ipcMain.handle("tasks-add", (_e, item) => tasks.add([item], "me"));
@@ -1989,7 +1989,7 @@ app.whenReady().then(() => {
   tasks = new TaskStore(path.join(userData(), "tasks.json"), (list) => broadcast("tasks-changed", list));
   focus = makeFocusChecker();
   memories = new MemoryStore(path.join(userData(), "memories.json"), (list, files) => { broadcast("memories-changed", list); broadcast("memory-files-changed", files); });
-  for (const f of memories.files) if (f.status === "pending" || (f.status === "ready" && f.notes === undefined)) summarizeMemoryFile(f);
+  for (const f of memories.files) if (f.status === "pending" || (f.status === "ready" && (f.notes === undefined || f.notes.length === 30000))) summarizeMemoryFile(f); // 30000: cut off by the first version's limit
   listener = makeListener();
   talker = makeTalker();
   listener.auto = loadConfig().listenAuto !== false;
