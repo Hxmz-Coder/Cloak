@@ -19,6 +19,13 @@ contextBridge.exposeInMainWorld("overlay", {
   writeClipboard: (t) => ipcRenderer.send("write-clipboard", t),
   getConfig: () => ipcRenderer.invoke("get-config"),
   setPill: (p) => ipcRenderer.invoke("set-pill", p),
+  // Spotify on the top widget (lib/spotify.js)
+  onSpotify: on("spotify"),
+  spotifyCmd: (c) => ipcRenderer.invoke("spotify-cmd", c),
+  spotifyLogin: () => ipcRenderer.invoke("spotify-login"),
+  spotifyLogout: () => ipcRenderer.invoke("spotify-logout"),
+  spotifyStatus: () => ipcRenderer.invoke("spotify-status"),
+  spotifyOpen: (which, i) => ipcRenderer.send("spotify-open", which, i), // "album" or "artist" (index)
   setShortcuts: (s, modeId) => ipcRenderer.invoke("set-shortcuts", s, modeId),
   resetShortcuts: (modeId) => ipcRenderer.invoke("reset-shortcuts", modeId),
   onCollapse: on("collapse"),
@@ -167,6 +174,7 @@ contextBridge.exposeInMainWorld("overlay", {
   launcherStatus: () => ipcRenderer.invoke("launcher-status"),
   launcherDesktop: () => ipcRenderer.invoke("launcher-desktop"),
   setSetting: (key, value) => ipcRenderer.invoke("set-setting", key, value),
+  refreshApps: () => ipcRenderer.invoke("refresh-apps"), // Settings > Connected apps: re-reads the claude.ai connectors
   setHotkey: (which, accel) => ipcRenderer.invoke("set-hotkey", which, accel),
   clearMemory: () => ipcRenderer.invoke("clear-memory"),
   resetPositions: () => ipcRenderer.invoke("reset-positions"),

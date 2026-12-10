@@ -15,8 +15,13 @@
   ];
   const notify = { enabled: true, deadlines: true, checkins: true, digest: true, answers: true, found: true, widgets: true, sound: false, pausedUntil: 0 };
   const shortcuts = [{ id: "a", action: "recap", label: "What did I just do?" }, { id: "b", label: "Explain my screen", prompt: "x", screenshot: true }, { id: "c", action: "scan", label: "Find tasks" }];
+  // Spotify playing (?nospotify to preview without it)
+  const spotify = { connected: true, idle: /nospotify/.test(location.search), playing: true, title: "Song Title That Runs Quite Long", artist: "Some Artist, Another One",
+    album: { name: "Some Album", uri: "spotify:album:1" }, artists: [{ name: "Some Artist", uri: "spotify:artist:1" }, { name: "Another One", uri: "spotify:artist:2" }],
+    art: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#7b3fe4"/><rect width="1" height="1" fill="#e45a9b"/></svg>'), progress: 42000, duration: 201000, at: Date.now() };
   const data = {
-    getConfig: { shortcuts, mode: { id: "general", name: "General" }, pill: { label: "Lock In", style: "island", nextTask: true, showMode: true, widgets: [], position: "center" }, panels, widgetStatus: {} },
+    getConfig: { shortcuts, mode: { id: "general", name: "General" }, pill: { label: "Lock In", style: "island", nextTask: true, showMode: true, widgets: [], position: "center", spotify: true }, panels, widgetStatus: {}, spotify },
+    spotifyStatus: spotify,
     listTasks: tasks, chatHistory: [], getTheme: { accent: "#d97757", opacity: 0.95 }, getNotes: "Buy poster board\nStudy for bio quiz friday",
     getSettings: {
       theme: { accent: "#d97757", opacity: 0.95 }, pill: { label: "Lock In", style: "island", nextTask: true, widgets: [], position: "center" }, shortcuts,
@@ -43,6 +48,9 @@
       { id: "f2", name: "Essay rubric.pdf", size: 98000, status: "reading", summary: "", created: Date.now() },
     ],
     listMemories: [{ id: "m1", text: "My name is Sam and I take AP Biology.", source: "me", created: Date.now() - 864e5 }, { id: "m2", text: "The user's locker number is 214.", source: "claude", created: Date.now() }],
+    // Settings > Connected apps
+    refreshApps: { known: ["claude.ai Gmail", "claude.ai Google Drive", "claude.ai Google Docs", "claude.ai Composio", "claude.ai Slack"], on: ["claude.ai Gmail", "claude.ai Composio"],
+      servers: [{ name: "claude.ai Gmail", status: "Connected" }, { name: "claude.ai Google Drive", status: "Connected" }, { name: "claude.ai Google Docs", status: "Connected" }, { name: "claude.ai Composio", status: "Connected" }, { name: "claude.ai Slack", status: "Needs authentication" }] },
     setNotify: notify, testNotify: true, codexStatus: { installed: true, loggedIn: true, detail: "Logged in using ChatGPT" }, getModes: { modes: [], active: "general" },
   };
   const handlers = {};

@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://i.scdn.co https://*.spotifycdn.com; style-src 'self' 'unsafe-inline'; script-src 'self'" />
 <title>Claude Widget</title>
 <link rel="stylesheet" href="theme.css" />
 <style>
@@ -142,6 +142,48 @@
   .btns { display: flex; gap: 8px; margin-top: 2px; }
   .btns .right { margin-left: auto; }
 
+  /* ---------- Spotify: album art + sound bars on the pill, the player in the bar (like the iPhone's island) ---------- */
+  #spArt, #spBars, #spot { display: none !important; }
+  body.has-spot #spArt { display: block !important; }
+  body.has-spot #spBars { display: inline-flex !important; }
+  body.has-spot:not([data-mode="pill"]):not([data-mode="notify"]) #spot { display: flex !important; }
+  /* the song's art takes the Cloak icon's place (island and dot) */
+  body.has-spot .logo { display: none; }
+  #spArt { width: 24px; height: 24px; border-radius: 7px; object-fit: cover; background: var(--panel); flex-shrink: 0; }
+  .sp-bars { --sp: #1ed760; gap: 2.5px; align-items: center; height: 16px; flex: none; }
+  .sp-bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--sp); transform: scaleY(.22); transition: transform .3s, background .6s; }
+  body.sp-playing .sp-bars i { animation: sp-eq .9s ease-in-out infinite alternate; }
+  .sp-bars i:nth-child(2) { animation-duration: .62s !important; animation-delay: -.3s !important; }
+  .sp-bars i:nth-child(3) { animation-duration: 1.1s !important; animation-delay: -.5s !important; }
+  .sp-bars i:nth-child(4) { animation-duration: .75s !important; animation-delay: -.15s !important; }
+  @keyframes sp-eq { 0% { transform: scaleY(.22); } 50% { transform: scaleY(.85); } 100% { transform: scaleY(.45); } }
+  @media (prefers-reduced-motion: reduce) { body.sp-playing .sp-bars i { animation: none; transform: scaleY(.6); } }
+  #spot .sp-bars { display: inline-flex; }
+  #spot { align-items: center; gap: 12px; padding: 2px 14px 10px; flex-shrink: 0; }
+  #spot .sp-big { width: 46px; height: 46px; border-radius: 10px; object-fit: cover; background: var(--panel); flex: none; }
+  .sp-mid { flex: 1; min-width: 0; }
+  .sp-line { display: flex; align-items: center; gap: 10px; }
+  .sp-meta { flex: 1; min-width: 0; }
+  .sp-meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #spTitle { font-weight: 600; font-size: 13.5px; }
+  #spArtist { color: var(--muted); font-size: 12.5px; }
+  #spTitle.link, #spArtist a { cursor: pointer; } /* open the album / artist in Spotify */
+  #spTitle.link:hover, #spArtist a:hover { text-decoration: underline; color: var(--text); }
+  .sp-prog { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .sp-prog span { width: 32px; } .sp-prog span:last-child { text-align: right; }
+  #spBar { flex: 1; height: 5px; border-radius: 3px; background: var(--border); cursor: pointer; overflow: hidden; transition: height .15s; }
+  #spBar:hover { height: 8px; }
+  #spFill { height: 100%; width: 0; background: var(--text); border-radius: 3px; }
+  .sp-ctl { display: flex; align-items: center; gap: 4px; flex: none; }
+  .sp-ctl button { width: 34px; height: 34px; border: 0; background: none; color: var(--text); border-radius: 50%; cursor: pointer;
+    display: grid; place-items: center; transition: transform .2s cubic-bezier(.3, 1.4, .5, 1), background .12s; }
+  .sp-ctl button:hover { background: var(--panel); }
+  .sp-ctl button:active { transform: scale(.84); }
+  .sp-ctl svg { width: 20px; height: 20px; fill: currentColor; }
+  #spPlay svg { width: 24px; height: 24px; }
+  body.sp-playing #spPlayIc, body:not(.sp-playing) #spPauseIc { display: none; }
+  #spot.connect { justify-content: space-between; color: var(--muted); font-size: 12.5px; }
+
   /* ---------- notifications: the pill grows into a card (like an iPhone's Dynamic Island) ---------- */
   #island { display: none; align-items: flex-start; gap: 12px; padding: 12px 14px 13px 12px; cursor: pointer; position: relative; flex-shrink: 0; }
   body.notifying #island { display: flex; }
@@ -201,11 +243,11 @@
     <div class="n-bar" id="nBar"></div>
   </div>
   <div class="top">
-    <div class="logo">✳</div>
-    <div class="pill-info pill-only" id="pillInfo"><span id="status"></span><span id="pillMode"></span><span id="pillExtra"></span></div>
+    <div class="logo">✳</div><img id="spArt" alt="" crossorigin="anonymous">
+    <div class="pill-info pill-only" id="pillInfo"><span id="status"></span><span id="pillMode"></span><span id="pillExtra"></span><span class="sp-bars" id="spBars"><i></i><i></i><i></i><i></i></span></div>
     <button class="mode-btn expanded-only" id="modeBtn" title="Switch mode"><span id="modeName">General</span>
       <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button>
-    <textarea id="input" rows="1" placeholder="Ask Claude, or tell it what to do…"></textarea>
+    <textarea id="input" rows="1" placeholder="Ask Cloak"></textarea>
     <div class="actions">
       <button class="icon-btn" id="newChatBtn" title="New chat">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -229,6 +271,21 @@
   </div>
 
   <div class="attach expanded-only"><img id="attachImg" /> Screenshot attached <button class="btn ghost" id="clearShot">Remove</button></div>
+
+  <div id="spot">
+    <img class="sp-big" id="spBig" alt="">
+    <div class="sp-mid">
+      <div class="sp-line"><div class="sp-meta"><div id="spTitle"></div><div id="spArtist"></div></div><span class="sp-bars"><i></i><i></i><i></i><i></i></span></div>
+      <div class="sp-prog"><span id="spCur">0:00</span><div id="spBar"><div id="spFill"></div></div><span id="spLeft">-0:00</span></div>
+    </div>
+    <div class="sp-ctl">
+      <button id="spPrev" title="Previous"><svg viewBox="0 0 24 24"><path d="M12.5 12 21 6.2v11.6zM4.5 12 13 6.2v11.6zM3.6 6h1.8v12H3.6z"/></svg></button>
+      <button id="spPlay" title="Play / pause">
+        <svg id="spPlayIc" viewBox="0 0 24 24"><path d="M7 4.6v14.8c0 .8.9 1.3 1.6.8l11.3-7.4c.6-.4.6-1.2 0-1.6L8.6 3.8C7.9 3.3 7 3.8 7 4.6z"/></svg>
+        <svg id="spPauseIc" viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.6" height="16" rx="1.3"/><rect x="13.9" y="4" width="4.6" height="16" rx="1.3"/></svg></button>
+      <button id="spNext" title="Next"><svg viewBox="0 0 24 24"><path d="M11.5 12 3 17.8V6.2zM19.5 12 11 17.8V6.2zM20.4 6h-1.8v12h1.8z"/></svg></button>
+    </div>
+  </div>
 
   <div class="tiles expanded-only" id="tiles"></div>
 

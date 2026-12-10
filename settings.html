@@ -132,6 +132,7 @@
       <button data-s="shortcuts">Shortcut buttons</button>
       <button data-s="widgets">Widgets</button>
       <button data-s="claude">Claude &amp; privacy</button>
+      <button data-s="apps">Connected apps</button>
       <button data-s="keys">Keyboard</button>
       <button data-s="general">General</button>
     </nav>
@@ -193,6 +194,9 @@
           <div id="pWidgets"></div>
         </div>
         <div class="row"><div class="grow"><div class="t">Show the active mode</div><div class="d">A small tag like "Homework" when you're not in General.</div></div><label class="switch"><input type="checkbox" id="pShowMode"><span></span></label></div>
+        <h3>Spotify</h3>
+        <div class="row"><div class="grow"><div class="t">What's playing</div><div class="d" id="spStatus">Album art and sound bars on the pill. Hover it for play/pause, skip and the progress bar.</div></div><label class="switch"><input type="checkbox" id="pSpotify"><span></span></label></div>
+        <div class="btns" id="spBtns" style="margin-top:6px"><button class="btn" id="spConnect">Connect Spotify</button><button class="btn ghost" id="spDisconnect">Disconnect Spotify</button></div>
         <h3>Position</h3>
         <div class="seg" id="pPos"><button data-v="left">Left</button><button data-v="center">Center</button><button data-v="right">Right</button></div>
       </section>
@@ -306,6 +310,15 @@
         <h3>Actions Claude may take without asking</h3>
         <p class="hint" style="margin-top:0">Added when you tick "Always allow" on an approval card. Remove any to be asked again.</p>
         <div id="allowList" class="allowed"></div>
+      </section>
+
+      <!-- Connected apps -->
+      <section id="s-apps">
+        <h2>Connected apps</h2>
+        <p class="lead">Let the chat bar work in your apps: "summarize my latest emails", "what's due on Canvas this week", "make a doc with my notes". Claude reads on its own. Anything that sends, changes or deletes waits for your OK on a card.</p>
+        <div id="appList"><p class="hint">Checking your connectors...</p></div>
+        <p class="hint">These are the connectors on your claude.ai account, used through your Claude subscription. Add more on claude.ai under Settings &gt; Connectors. Canvas and 1000+ other apps come through Composio: connect them in Composio, or just ask in the chat and approve the sign-in it offers.</p>
+        <div class="btns"><button class="btn" id="appsRefresh">Check again</button><button class="btn ghost" id="appsAdd">Add connectors on claude.ai</button></div>
       </section>
 
       <!-- Keyboard -->

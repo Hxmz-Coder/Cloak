@@ -48,7 +48,7 @@ function fit() {
   let size;
   if (mode === "pill") size = body.classList.contains("dot-style") ? 58 : Math.ceil($("pillInfo").getBoundingClientRect().width) + 64;
   else if (mode === "notify") size = $("island").offsetHeight + 16;
-  else if (mode === "bar") size = 44 + $("tiles").offsetHeight + (body.classList.contains("has-shot") ? 42 : 0) + 16;
+  else if (mode === "bar") size = 44 + $("spot").offsetHeight + $("tiles").offsetHeight + (body.classList.contains("has-shot") ? 42 : 0) + 16;
   const key = `${mode}:${size}:${busy}`;
   if (key !== lastSize) { lastSize = key; window.overlay.setMode(mode, size, busy); }
 }
@@ -138,7 +138,74 @@ window.overlay.onWidgetStatus(({ id, text }) => { widgetStatus[id] = text; updat
 // Settings: the sliders button. Right-click the small widget to switch modes (the menu also has Settings).
 $("settingsBtn").onclick = () => window.overlay.openSettings();
 $("shell").addEventListener("contextmenu", (e) => { if (mode === "pill") { e.preventDefault(); window.overlay.modesMenu(); } });
-window.overlay.onPillChanged((p) => { pillCfg = p; updateStatus(); sendSize(); });
+window.overlay.onPillChanged((p) => { pillCfg = p; updateStatus(); showSpotify(); sendSize(); });
+
+// ---------- Spotify (Settings > Top widget > Spotify) ----------
+// Pill: album art and sound bars. Bar: the player. Only while it's switched on and something is loaded in Spotify.
+let sp = { connected: false, idle: true };
+const spFmt = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const spPos = () => Math.min(sp.duration || 0, (sp.progress || 0) + (sp.playing ? Date.now() - sp.at : 0));
+function showSpotify() {
+  const on = !!pillCfg.spotify && sp.connected && !sp.idle;
+  const had = body.classList.contains("has-spot");
+  body.classList.toggle("has-spot", on);
+  body.classList.toggle("sp-playing", on && !!sp.playing);
+  if (on) {
+    $("spTitle").textContent = sp.title;
+    $("spTitle").classList.toggle("link", !!sp.album);
+    $("spTitle").title = sp.album ? `Open ${sp.album.name} in Spotify` : "";
+    // each artist is its own link (falls back to plain text if Spotify gave no links)
+    $("spArtist").innerHTML = sp.artists?.length
+      ? sp.artists.map((a, i) => `<a data-i="${i}" title="Open ${esc(a.name)} in Spotify">${esc(a.name)}</a>`).join(", ")
+      : esc(sp.artist);
+    if ($("spBig").getAttribute("src") !== sp.art) { $("spBig").src = sp.art; $("spArt").src = sp.art; }
+  }
+  if (had !== on) sendSize();
+}
+(function spTick() {
+  if (body.classList.contains("has-spot") && mode === "bar") {
+    const p = spPos(), d = sp.duration || 1;
+    $("spFill").style.width = `${(p / d) * 100}%`;
+    $("spCur").textContent = spFmt(p);
+    $("spLeft").textContent = "-" + spFmt(d - p);
+  }
+  requestAnimationFrame(spTick);
+})();
+// The bars take the album art's color, made bright like the iPhone does.
+$("spArt").addEventListener("load", (e) => {
+  let color = "#1ed760";
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 12;
+    const g = c.getContext("2d"); g.drawImage(e.target, 0, 0, 12, 12);
+    const px = g.getImageData(0, 0, 12, 12).data;
+    let r = 0, gr = 0, b = 0, n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const w = 1 + (Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2])) / 32; // colorful pixels count more
+      r += px[i] * w; gr += px[i + 1] * w; b += px[i + 2] * w; n += w;
+    }
+    [r, gr, b] = [r / n / 255, gr / n / 255, b / n / 255];
+    const mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), d = mx - mn;
+    if (d < 0.06) color = "#e8e8e8";
+    else {
+      const h = (mx === r ? ((gr - b) / d) % 6 : mx === gr ? (b - r) / d + 2 : (r - gr) / d + 4) * 60;
+      color = `hsl(${Math.round(h + 360) % 360} 75% 66%)`;
+    }
+  } catch {} // no CORS on the art: Spotify green
+  document.querySelectorAll(".sp-bars").forEach((el) => el.style.setProperty("--sp", color));
+});
+const spCmd = (name, extra) => window.overlay.spotifyCmd({ name, playing: sp.playing, ...extra });
+$("spTitle").onclick = () => { if (sp.album) window.overlay.spotifyOpen("album"); };
+$("spArtist").onclick = (e) => { const a = e.target.closest("a[data-i]"); if (a) window.overlay.spotifyOpen("artist", a.dataset.i); };
+$("spPrev").onclick = () => spCmd("prev");
+$("spNext").onclick = () => spCmd("next");
+$("spPlay").onclick = () => { spCmd("toggle"); sp = { ...sp, progress: spPos(), at: Date.now(), playing: !sp.playing }; showSpotify(); };
+$("spBar").onclick = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const ms = ((e.clientX - r.left) / r.width) * (sp.duration || 0);
+  spCmd("seek", { ms });
+  sp = { ...sp, progress: ms, at: Date.now() };
+};
+window.overlay.onSpotify((s) => { sp = s; showSpotify(); });
 window.overlay.onShortcutsChanged((list) => { shortcuts = list; renderTiles(); });
 
 // After you've been away, highlight "What did I just do?" in the bar for a while (the pill doesn't change).
@@ -365,8 +432,7 @@ window.overlay.onRunPrompt((text) => { openAndFocus("chat"); submit(text); });
 window.overlay.onOpenChat(() => openAndFocus("chat"));
 
 // Claude or ChatGPT (Settings > General). Switching starts a new chat.
-function setAiName(name) { input.placeholder = `Ask ${name || "Claude"}, or tell it what to do…`; }
-window.overlay.onAiChanged((name) => { setAiName(name); log.innerHTML = ""; });
+window.overlay.onAiChanged(() => { log.innerHTML = ""; }); // the box always says "Ask Cloak", whichever AI is behind it
 
 // ---------- notifications ----------
 // Main sends them (deadlines, check-ins, answers, widget alerts...). One at a time: the pill grows into a card,
@@ -627,8 +693,9 @@ $("edReset").onclick = async () => {
   activeModeInfo = cfg.mode || activeModeInfo;
   $("modeName").textContent = activeModeInfo.name;
   pillCfg = cfg.pill;
-  setAiName(cfg.aiName);
   widgetStatus = cfg.widgetStatus || {};
+  if (cfg.spotify) sp = cfg.spotify;
+  showSpotify();
   taskCache = await window.overlay.listTasks();
   // Bring back the conversation from last time.
   for (const m of await window.overlay.chatHistory()) {

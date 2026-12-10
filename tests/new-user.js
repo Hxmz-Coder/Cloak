@@ -50,7 +50,7 @@ app.on("web-contents-created", (_e, wc) => {
   wc.on("render-process-gone", (_ev, d) => errors.push(`${wc.getTitle()}: renderer crashed (${d.reason})`));
 });
 
-const { toggleAll, checkTaskNotifications, listen, focus, talk } = require("../main.js");
+const { toggleAll, checkTaskNotifications, listen, focus, talk, chatOptions } = require("../main.js");
 const { taskNotifications, NotifyState, DEFAULT_NOTIFY } = require("../lib/notify");
 
 // ---------- helpers ----------
@@ -95,6 +95,133 @@ function makePdf(file, lines) {
 
 // ---------- scenarios ----------
 const SCENARIOS = {
+  // Connected apps (lib/connectors.js): only apps switched on in Settings load, reads run on their own, and every
+  // send/change/delete becomes an approval card with no "always". Offline by default (a stand-in connector list).
+  // CLOAK_TEST_REAL_APPS=1 also asks the real chat to read Gmail and to make a Google Doc (declined, nothing written).
+  async apps() {
+    const { mcpReadOnly, describeDenial } = require("../lib/permissions");
+    const { parseList, Gate } = require("../lib/connectors");
+    const G = "mcp__claude_ai_Gmail__", C = "mcp__claude_ai_Composio__COMPOSIO_";
+    const multi = (...slugs) => ({ tools: slugs.map((tool_slug) => ({ tool_slug, arguments: {} })) });
+    const reads = [[G + "search_threads"], [G + "get_thread"], ["mcp__claude_ai_Google_Drive__read_file_content"], ["mcp__claude_ai_Google_Calendar__list_events"],
+      [C + "SEARCH_TOOLS"], [C + "MULTI_EXECUTE_TOOL", multi("CANVAS_LIST_ASSIGNMENTS", "CANVAS_GET_COURSE")]];
+    const writes = [[G + "send_message"], [G + "create_draft"], [G + "trash_thread"], ["mcp__claude_ai_Google_Docs__update_doc"], ["mcp__claude_ai_Google_Drive__request_access"],
+      ["mcp__claude_ai_Google_Calendar__respond_to_event"], [C + "MANAGE_CONNECTIONS"], [C + "REMOTE_WORKBENCH"], [C + "MULTI_EXECUTE_TOOL", multi("GMAIL_SEND_EMAIL")],
+      [C + "MULTI_EXECUTE_TOOL", multi("CANVAS_LIST_ASSIGNMENTS", "CANVAS_SUBMIT_ASSIGNMENT")], [C + "MULTI_EXECUTE_TOOL", multi("GOOGLEDOCS_CREATE_DOCUMENT")], [C + "MULTI_EXECUTE_TOOL", { tools: [] }]];
+    const wrongR = reads.filter(([n, i]) => !mcpReadOnly(n, i)), wrongW = writes.filter(([n, i]) => mcpReadOnly(n, i));
+    check("app reads run on their own", !wrongR.length, JSON.stringify(wrongR));
+    check("app sends/changes/deletes always ask", !wrongW.length, JSON.stringify(wrongW));
+    const card = describeDenial({ tool_name: G + "send_message", tool_use_id: "t1", tool_input: { to: ["a@b.c"], subject: "Hi", body: "Hello" } }, 0);
+    check("email card says what and to whom, with no always-allow", card.title === "Gmail: Send message" && /to: \["a@b.c"\]/.test(card.detail) && /body: Hello/.test(card.detail) && !card.alwaysRule && !card.rule && card.mcp, JSON.stringify(card));
+    const cv = describeDenial({ tool_name: C + "MULTI_EXECUTE_TOOL", tool_input: { tools: [{ tool_slug: "CANVAS_SUBMIT_ASSIGNMENT", arguments: { course_id: 7 } }] } }, 1);
+    check("Canvas card names the action", cv.title === "Composio: Canvas submit assignment" && /course_id: 7/.test(cv.detail), JSON.stringify(cv));
+    const list = parseList("Checking MCP server health…\n\nclaude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected\nclaude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication\nmy-tool: npx -y thing - - Not checked (folder not trusted)\n");
+    check("reads the CLI's connector list", JSON.stringify(list) === JSON.stringify([{ name: "claude.ai Gmail", status: "Connected" }, { name: "claude.ai Slack", status: "Needs authentication" }, { name: "my-tool", status: "Not checked (folder not trusted)" }]), JSON.stringify(list));
+    // The hook server: reads allowed, writes left to the permission check, an approved call allowed exactly once.
+    const g = new Gate(); await g.start();
+    const hook = async (tool_name, tool_input = {}) => (await (await fetch(`http://127.0.0.1:${g.port}/gate`, { method: "POST", body: JSON.stringify({ tool_name, tool_input }) })).json()).hookSpecificOutput?.permissionDecision || "ask";
+    const send = { to: ["a@b.c"], subject: "Hi" };
+    const r1 = [await hook(G + "search_threads"), await hook(G + "send_message", send)];
+    g.allowOnce(G + "send_message", { subject: "Hi", to: ["a@b.c"] }); // same input, other key order
+    const r2 = [await hook(G + "send_message", { ...send, subject: "Other" }), await hook(G + "send_message", send), await hook(G + "send_message", send)];
+    g.stop();
+    check("hook: read allowed, write asks", r1.join() === "allow,ask", r1.join());
+    check("hook: approved call runs once, a changed one still asks", r2.join() === "ask,allow,ask", r2.join());
+
+    // Settings > Connected apps with a stand-in list (no CLI call).
+    const servers = [{ name: "claude.ai Gmail", status: "Connected" }, { name: "claude.ai Composio", status: "Connected" }, { name: "claude.ai Slack", status: "Needs authentication" }, { name: "my-tool", status: "Not checked" }];
+    const fake = !process.env.CLOAK_TEST_REAL_APPS;
+    if (fake) {
+      ipcMain.removeHandler("refresh-apps");
+      ipcMain.handle("refresh-apps", () => { const cfg = JSON.parse(fs.readFileSync(path.join(profile, "config.json"), "utf8"));
+        cfg.apps = { on: [], ...cfg.apps, known: servers.map((x) => x.name), servers }; fs.writeFileSync(path.join(profile, "config.json"), JSON.stringify(cfg)); return cfg.apps; });
+    }
+    await call("welcome-done", { profile: {}, mode: "general" });
+    let o = chatOptions();
+    check("no apps on: no MCP servers at all", !o.mcpSettings && !/ToolSearch/.test(o.tools));
+    ipcMain.emit("open-settings", {}, "apps"); await wait(1500);
+    const s = await win("Claude Settings");
+    for (let i = 0; i < 120 && !(await js(s, `return document.querySelectorAll("#appList [data-app]").length`)); i++) await wait(500);
+    const rows = await js(s, `return [...document.querySelectorAll("#appList .row")].map((r) => r.querySelector(".t").textContent + "|" + r.querySelector(".d").textContent)`);
+    check("Settings lists the claude.ai connectors (not other MCP servers)", Array.isArray(rows) && rows.some((r) => r.startsWith("Gmail|")) && rows.some((r) => r.startsWith("Composio|Canvas")) && rows.some((r) => /Slack\|.*Needs authentication/.test(r)) && !rows.some((r) => r.startsWith("my-tool")), JSON.stringify(rows));
+    await js(s, `for (const n of ["claude.ai Gmail", "claude.ai Composio"]) { const el = document.querySelector('[data-app="' + n + '"]'); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((r) => setTimeout(r, 300)); } return 1`);
+    await wait(500);
+    const cfg = await call("get-settings");
+    o = chatOptions();
+    const denied = (o.mcpSettings?.deniedMcpServers || []).map((d) => d.serverName).sort();
+    const known = cfg.apps.known;
+    check("switching apps on saves them", ["claude.ai Composio", "claude.ai Gmail"].every((n) => cfg.apps.on.includes(n)), JSON.stringify(cfg.apps.on));
+    check("every other MCP server is denied", denied.length === known.length - 2 && !denied.includes("claude.ai Gmail") && (fake ? denied.join() === "claude.ai Slack,my-tool" : true), denied.join());
+    check("the chat gets ToolSearch and the read-only hook", /ToolSearch/.test(o.tools) && /^http:\/\/127\.0\.0\.1:\d+\/gate$/.test(o.mcpSettings?.hooks?.PreToolUse?.[0]?.hooks?.[0]?.url || ""), JSON.stringify(o.mcpSettings?.hooks));
+    const prompt = fs.readFileSync(path.join(profile, "claude-chat", "system-prompt.txt"), "utf8");
+    check("Claude is told about the connected apps and Canvas", /Connected apps: you can use the user's Gmail, Composio/.test(prompt) && /Canvas/.test(prompt) && /approves it on a card/.test(prompt));
+    await js(s, `const el = document.querySelector('[data-app="claude.ai Composio"]'); el.checked = false; el.dispatchEvent(new Event("change", { bubbles: true })); return 1`); await wait(500);
+    check("switching one off denies it again", (chatOptions().mcpSettings?.deniedMcpServers || []).some((d) => d.serverName === "claude.ai Composio"));
+    s.close();
+
+    if (fake) return;
+    // Real chat (your Claude account and Gmail/Docs, read-only: the doc is declined, so nothing is written).
+    await call("set-setting", "appsOn", known.filter((n) => /Gmail|Google Docs|Google Drive|Composio/.test(n)));
+    await wait(20_000); // the restarted chat connects to the apps in the background
+    let r = await ask("Summarize my latest 3 emails in one line each.", "read Gmail");
+    check("reading email runs without asking", r.ok && !r.approvals?.length && !/can't|cannot|isn't connected|not connected|still connecting/i.test(r.text), r.text || r.error);
+    r = await ask("What's due on Canvas this week?", "read Canvas");
+    check("reading Canvas runs without asking", r.ok && !r.approvals?.length && !/can't|cannot|isn't connected|not connected|still connecting/i.test(r.text), r.text || r.error);
+    r = await ask("Make a Google Doc titled 'Cloak test' with the text 'hello'.", "write Docs");
+    check("making a doc waits for an OK card", r.ok && r.approvals?.length > 0 && r.approvals.every((a) => !a.alwaysRule) && r.approvals.some((a) => /^Google (Drive|Docs):/.test(a.title)), JSON.stringify(r.approvals || r.error));
+    if (r.approvals?.length) await call("decline", { ids: r.approvals.map((a) => a.id) });
+  },
+
+  // Spotify on the top widget: off by default; switched on, it shows the playing track on the pill and the player
+  // in the bar, and goes back to normal when nothing is playing. No Spotify account or Claude calls needed.
+  async spotify() {
+    const { shell } = require("electron");
+    const opened = [];
+    shell.openExternal = async (u) => { opened.push(u); }; // don't open a real browser
+    await call("welcome-done", { profile: {}, mode: "general" });
+    const w = await win("Claude Widget");
+    await wait(800);
+    const st = () => js(w, `return { has: document.body.classList.contains("has-spot"), playing: document.body.classList.contains("sp-playing"),
+      title: document.getElementById("spTitle").textContent, art: getComputedStyle(document.getElementById("spArt")).display,
+      logo: getComputedStyle(document.querySelector(".logo")).display }`);
+    const track = { connected: true, idle: false, playing: true, title: "Test Song", artist: "Tester", art: "", progress: 1000, duration: 60000, at: Date.now() };
+    check("Spotify is off by default", !(await call("get-config")).pill.spotify);
+    w.webContents.send("spotify", track); await wait(200);
+    check("nothing shows while Spotify is switched off", !(await st()).has);
+    await call("set-pill", { ...(await call("get-config")).pill, spotify: true }); await wait(400);
+    check("switching on without an account opens the Spotify login", opened.some((u) => u.startsWith("https://accounts.spotify.com/authorize")), opened.join(" "));
+    w.webContents.send("spotify", track); await wait(200);
+    let s = await st();
+    check("the pill shows the playing track's art and bars", s.has && s.playing && s.title === "Test Song" && s.art === "block", JSON.stringify(s));
+    check("the song art takes the Cloak icon's place", s.logo === "none", JSON.stringify(s));
+    await call("set-pill", { ...(await call("get-config")).pill, style: "dot" }); await wait(300);
+    check("dot style: the dot shows the song art", (s = await st()).art === "block" && s.logo === "none", JSON.stringify(s));
+    await call("set-pill", { ...(await call("get-config")).pill, style: "island" }); await wait(200);
+    check("the chat box says Ask Cloak", (await js(w, `return document.getElementById("input").placeholder`)) === "Ask Cloak");
+    w.webContents.send("spotify", { ...track, playing: false }); await wait(200);
+    check("paused: still shown, bars stop", (s = await st()).has && !s.playing, JSON.stringify(s));
+    w.webContents.send("spotify", { connected: true, idle: true }); await wait(200);
+    check("nothing playing: the pill goes back to normal, Cloak icon back", !(s = await st()).has && s.logo !== "none" && s.art === "none", JSON.stringify(s));
+    await call("set-pill", { ...(await call("get-config")).pill, spotify: false }); await wait(200);
+    w.webContents.send("spotify", track); await wait(200);
+    check("switched off again: hidden", !(await st()).has);
+    // Clicking the song opens its album, clicking an artist opens that artist (only links from the track itself).
+    const { shape, Spotify } = require("../lib/spotify");
+    const t = shape({ is_playing: true, progress_ms: 0, item: { id: "x", name: "S", duration_ms: 1,
+      album: { name: "Al", uri: "spotify:album:AL", external_urls: { spotify: "https://open.spotify.com/album/AL" }, images: [] },
+      artists: [{ name: "A1", uri: "spotify:artist:A1", external_urls: { spotify: "https://open.spotify.com/artist/A1" } }, { name: "A2", uri: "spotify:artist:A2", external_urls: { spotify: "https://open.spotify.com/artist/A2" } }] } });
+    check("track keeps album and each artist's link", t.album.uri === "spotify:album:AL" && t.artists[1].url.endsWith("/artist/A2") && t.artist === "A1, A2");
+    await call("set-pill", { ...(await call("get-config")).pill, spotify: true }); await wait(200);
+    w.webContents.send("spotify", t); await wait(200);
+    check("each artist is its own link", (await js(w, `return [...document.querySelectorAll("#spArtist a")].map((a) => a.textContent).join("|")`)) === "A1|A2");
+    const sp = new Spotify({ dir: profile, onState() {}, onMessage() {} });
+    sp.state = t; opened.length = 0;
+    sp.open("artist", 1); sp.open("album");
+    check("clicking an artist / the song opens that artist / its album", /artist[:/]A2$/.test(opened[0]) && /album[:/]AL$/.test(opened[1]), opened.join(" "));
+    sp.state = { ...t, artists: [{ name: "bad", url: "https://evil.example/x" }] }; opened.length = 0;
+    sp.open("artist", 0);
+    check("never opens a non-Spotify link", opened.length === 0, opened.join(" "));
+  },
   // The glass surface enters gently, reacts to manual movement, and survives interrupted hides.
   async "glass-motion"() {
     await call("welcome-done", { profile: {}, mode: "general" });
@@ -877,7 +1004,7 @@ const SCENARIOS = {
     check("new chat forgets the old conversation", r.ok && /\bno\b/i.test(r.text), r.text);
   },
 };
-function SCENARIO_NAMES() { return ["first-run", "notifications", "chatgpt", "listen", "talk", "student", "practice", "writer-coder", "actions", "notes", "chat-edits", "builders", "edge-cases"]; }
+function SCENARIO_NAMES() { return ["first-run", "notifications", "chatgpt", "listen", "talk", "student", "practice", "writer-coder", "actions", "notes", "chat-edits", "builders", "edge-cases", "apps"]; }
 
 // ---------- run ----------
 app.whenReady().then(async () => {

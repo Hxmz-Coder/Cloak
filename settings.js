@@ -17,6 +17,7 @@ function show(section) {
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.s === section));
   document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === `s-${section}`));
   document.querySelector("main").scrollTop = 0;
+  if (section === "apps") refreshApps();
 }
 $("nav").addEventListener("click", (e) => { if (e.target.dataset.s) show(e.target.dataset.s); });
 ov.onSettingsSection((s) => { show(s); refresh(); });
@@ -98,6 +99,8 @@ function renderTop() {
   $("pDate").checked = !!p.date;
   $("pCount").checked = p.taskCount;
   $("pNext").checked = p.nextTask;
+  $("pSpotify").checked = !!p.spotify;
+  renderSpotify();
   document.querySelectorAll("#pStyle button").forEach((b) => b.classList.toggle("on", b.dataset.v === (p.style || "island")));
   $("islandOpts").style.display = p.style === "dot" ? "none" : "";
   document.querySelectorAll("#pPos button").forEach((b) => b.classList.toggle("on", b.dataset.v === (p.position || "center")));
@@ -119,6 +122,17 @@ $("pClock").onchange = () => savePill({ clock: $("pClock").checked });
 $("pDate").onchange = () => savePill({ date: $("pDate").checked });
 $("pCount").onchange = () => savePill({ taskCount: $("pCount").checked });
 $("pNext").onchange = () => savePill({ nextTask: $("pNext").checked });
+$("pSpotify").onchange = () => savePill({ spotify: $("pSpotify").checked }); // switching it on opens the Spotify login if needed
+let spState = { connected: false };
+function renderSpotify() {
+  $("spConnect").style.display = spState.connected ? "none" : "";
+  $("spDisconnect").style.display = spState.connected ? "" : "none";
+  $("spBtns").style.display = S?.pill.spotify || spState.connected ? "" : "none";
+}
+$("spConnect").onclick = () => ov.spotifyLogin();
+$("spDisconnect").onclick = () => ov.spotifyLogout();
+ov.onSpotify((s) => { spState = s; renderSpotify(); });
+ov.spotifyStatus().then((s) => { if (s) { spState = s; renderSpotify(); } });
 $("pStyle").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) savePill({ style: b.dataset.v }); });
 $("pWidgets").addEventListener("change", (e) => {
   const id = e.target.dataset.w;
@@ -465,6 +479,44 @@ $("allowList").addEventListener("click", async (e) => {
   renderClaude();
 });
 
+// ---------- connected apps ----------
+// The claude.ai connectors the Claude CLI can see. Only the ones switched on here load in the chat.
+const APP_HINT = { Gmail: "Read, search and draft email.", "Google Drive": "Find and read your files.", "Google Docs": "Read and write docs.",
+  "Google Calendar": "See and plan events.", Composio: "Canvas and 1000+ other apps." };
+function renderApps(checking) {
+  const a = S.apps || { servers: [], on: [] };
+  const list = a.servers.filter((x) => x.name.startsWith("claude.ai "));
+  $("appList").innerHTML = list.length ? list.map((x) => {
+    const label = x.name.replace(/^claude\.ai /, "");
+    const status = /connected/i.test(x.status) ? "" : ` <b>${esc(x.status)}</b>`;
+    return `<div class="row"><div class="grow"><div class="t">${esc(label)}</div><div class="d">${esc(APP_HINT[label] || "")}${status}</div></div>
+      ${switchHtml(a.on.includes(x.name), `data-app="${esc(x.name)}"`)}</div>`;
+  }).join("") : `<p class="hint">${checking ? "Checking your connectors..." : "No claude.ai connectors found. Make sure Claude is signed in with your subscription (Settings > General), then add connectors on claude.ai."}</p>`;
+}
+let appsChecking = false;
+// `claude mcp list` checks every connector, so this takes a few seconds. Runs each time the section opens.
+async function refreshApps() {
+  if (appsChecking || !S) return;
+  appsChecking = true;
+  renderApps(true);
+  $("appsRefresh").disabled = true;
+  const apps = await ov.refreshApps();
+  S.apps = apps; // S may have been reloaded meanwhile
+  appsChecking = false;
+  $("appsRefresh").disabled = false;
+  renderApps(false);
+}
+$("appList").addEventListener("change", async (e) => {
+  const name = e.target.dataset.app;
+  if (!name) return;
+  const on = new Set(S.apps.on);
+  e.target.checked ? on.add(name) : on.delete(name);
+  S.apps.on = [...on];
+  await ov.setSetting("appsOn", S.apps.on);
+});
+$("appsRefresh").onclick = refreshApps;
+$("appsAdd").onclick = () => ov.openExternal("https://claude.ai/settings/connectors");
+
 // ---------- keyboard ----------
 let listening = null;
 const IS_MAC = ov.platform === "darwin";
@@ -673,7 +725,7 @@ $("quitApp").onclick = () => {
 async function refresh() {
   S = await ov.getSettings();
   syncShortcutMode();
-  renderAppearance(); renderTop(); renderNotify(); renderMemory(await ov.listMemories()); renderFiles(await ov.listMemoryFiles()); renderModes(); renderShortcuts(); renderWidgets(); renderClaude(); renderKeys(); renderAuth();
+  renderAppearance(); renderTop(); renderNotify(); renderMemory(await ov.listMemories()); renderFiles(await ov.listMemoryFiles()); renderModes(); renderShortcuts(); renderWidgets(); renderClaude(); renderApps(appsChecking); renderKeys(); renderAuth();
   $("openAtLogin").checked = S.openAtLogin;
   renderLauncher(await ov.launcherStatus());
   // Cloak Premium (lib/premium.js): nothing is marked until it launches.

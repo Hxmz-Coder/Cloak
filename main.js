@@ -7,13 +7,15 @@ const { runClaude, friendlyError, findClaude, setAuth, cliEnv } = require("./lib
 const { spawn, execFileSync } = require("child_process");
 const { ChatSession } = require("./lib/chat");
 const { WEB_SEARCH_POLICY } = require("./lib/web-search");
-const { TOOLS, AUTO_ALLOWED, describeDenial } = require("./lib/permissions");
+const { TOOLS, AUTO_ALLOWED, describeDenial, mcpApp } = require("./lib/permissions");
+const connectors = require("./lib/connectors");
 const { ScreenMemory } = require("./lib/memory");
 const { TaskStore, extractTaskBlocks, extractTaskEdits, scanSchema } = require("./lib/tasks");
 const { MemoryStore, extractMemoryBlocks } = require("./lib/memories");
 const { recall } = require("./lib/memory-recall");
 const { Listener, ANSWER_RULES } = require("./lib/listen");
 const { Talker } = require("./lib/talk");
+const { Spotify } = require("./lib/spotify");
 const launcher = require("./lib/launcher");
 const { FocusChecker, FOCUS_DEFAULTS } = require("./lib/focus");
 const premium = require("./lib/premium");
@@ -146,7 +148,7 @@ const stylePrompt = () => {
 };
 const replyLengthRule = () => (REPLY_LENGTH[loadConfig().replyLength] ?? REPLY_LENGTH.short) + stylePrompt();
 function writeInstructions() {
-  const text = systemPrompt() + modePrompt(activeMode()) + replyLengthRule();
+  const text = systemPrompt() + (provider() === "claude" ? connectors.instructions(appsOn()) : "") + modePrompt(activeMode()) + replyLengthRule();
   fs.writeFileSync(path.join(workDir(), "system-prompt.txt"), text);
   fs.writeFileSync(path.join(workDir(), "AGENTS.md"), text);
 }
@@ -177,13 +179,13 @@ const PANELS = {
 const DEFAULT_THEME = { accent: "#d97757", opacity: 0.95, background: "#161413", material: "classic", tint: "dark", icon: "cloak", iconData: null, corners: 2 };
 const DEFAULT_HOTKEYS = { toggle: "CommandOrControl+Shift+Space", capture: "CommandOrControl+Shift+S", listen: "CommandOrControl+Alt+L" };
 
-const DEFAULT_PILL = { label: "Claude", style: "island", clock: false, date: false, taskCount: false, nextTask: false, widgets: [], showMode: true, position: "center" };
+const DEFAULT_PILL = { label: "Claude", style: "island", clock: false, date: false, taskCount: false, nextTask: false, widgets: [], showMode: true, position: "center", spotify: false };
 
 const AUTO_SCAN_EVERY_MS = 40 * 60_000;
 
 let widget, tray;
 const panels = {};     // name -> BrowserWindow
-let memory, tasks, widgets, memories, listener, talker;
+let memory, tasks, widgets, memories, listener, talker, spotify;
 let building = false;
 const widgetIdBySender = new Map(); // webContents id -> custom widget id
 const widgetStatus = {};            // custom widget id -> status line it offers the pill
@@ -659,11 +661,27 @@ const CHAT_SPEEDS = {
   balanced: { model: "sonnet", effort: "low" },
   smart: { model: "opus", effort: "medium" },
 };
+// ---------- connected apps (lib/connectors.js, Settings > Connected apps) ----------
+const gate = new connectors.Gate();
+const appsCfg = () => ({ known: [], on: [], servers: [], ...loadConfig().apps });
+const appsOn = () => appsCfg().on;
+// Re-reads which servers the CLI can see, so every one that isn't switched on stays denied.
+async function refreshApps() {
+  const servers = await connectors.listServers(workDir());
+  if (!servers) return appsCfg();
+  const known = [...new Set([...appsCfg().known, ...servers.map((x) => x.name)])];
+  saveConfig({ apps: { ...appsCfg(), known, servers } });
+  rewarmChat();
+  return appsCfg();
+}
 function chatOptions() {
   const cfg = loadConfig();
+  const apps = appsCfg();
+  const useApps = apps.on.length > 0 && gate.port > 0;
   return {
     cwd: workDir(),
-    tools: TOOLS,
+    tools: useApps ? TOOLS + ",ToolSearch" : TOOLS, // the apps' tools are deferred: ToolSearch loads them
+    ...(useApps ? { mcpSettings: gate.settings(apps.known, apps.on) } : {}),
     allowedTools: [...AUTO_ALLOWED, ...cfg.autoAllow.filter((r) => r !== codex.WRITE_RULE)],
     addDirs: [os.homedir()],
     systemPromptFile: path.join(workDir(), "system-prompt.txt"),
@@ -715,7 +733,7 @@ async function chatTurn(prompt, { display = null, image = false, extraAllowed = 
   saveHistory(history);
 
   const onEvent = (ev) => {
-    if (ev.type === "tool") ev.label = TOOL_LABELS[ev.name] || `Using ${ev.name}`;
+    if (ev.type === "tool") ev.label = TOOL_LABELS[ev.name] || (ev.name.startsWith("mcp__") ? `Using ${mcpApp(ev.name)}` : `Using ${ev.name}`);
     widget?.webContents.send("chat-event", ev);
   };
   let res = await chat.send(full, { onEvent, extraAllowed });
@@ -994,7 +1012,7 @@ ipcMain.on("write-clipboard", (_e, text) => clipboard.writeText(text));
 ipcMain.handle("get-config", () => {
   const cfg = loadConfig();
   const mode = activeMode();
-  return { soundOn: notifyCfg().sound !== false, shortcuts: mode.shortcuts, mode: { id: mode.id, name: mode.name }, memoryEnabled: cfg.memoryEnabled, pill: cfg.pill, widgetStatus, panels: panelList(), aiName: aiName() };
+  return { soundOn: notifyCfg().sound !== false, shortcuts: mode.shortcuts, mode: { id: mode.id, name: mode.name }, memoryEnabled: cfg.memoryEnabled, pill: cfg.pill, widgetStatus, panels: panelList(), aiName: aiName(), spotify: spotify?.state };
 });
 
 // Folder button: every widget in a menu, plus open/hide all.
@@ -1021,8 +1039,27 @@ ipcMain.on("toggle-all-panels", () => {
 ipcMain.handle("set-pill", (_e, pill) => {
   saveConfig({ pill: { ...DEFAULT_PILL, ...pill } });
   broadcast("pill-changed", loadConfig().pill);
+  syncSpotify();
+  buildTray();
   return true;
 });
+// ---------- Spotify (lib/spotify.js): on the pill and in the bar only while switched on ----------
+function syncSpotify() {
+  if (!loadConfig().pill.spotify) return spotify.stop();
+  spotify.start();
+  if (!spotify.connected) spotify.login(); // switched on but never connected: open the Spotify login
+}
+function setSpotifyOn(on) {
+  saveConfig({ pill: { ...loadConfig().pill, spotify: on } });
+  broadcast("pill-changed", loadConfig().pill);
+  syncSpotify();
+  buildTray();
+}
+ipcMain.handle("spotify-cmd", (_e, c) => spotify.command(c || {}));
+ipcMain.handle("spotify-login", () => spotify.login());
+ipcMain.handle("spotify-logout", () => { spotify.logout(); });
+ipcMain.handle("spotify-status", () => spotify.state);
+ipcMain.on("spotify-open", (_e, which, i) => spotify.open(which, Number(i) || 0));
 // Shortcut buttons belong to a mode (the active one unless another is named).
 ipcMain.handle("set-shortcuts", (_e, shortcuts, modeId) => {
   const id = modeId || activeMode().id;
@@ -1132,7 +1169,7 @@ ipcMain.handle("get-settings", () => {
     memoryEnabled: cfg.memoryEnabled, autoScan: cfg.autoScan, notesSync: cfg.notesSync !== false, autoAllow: cfg.autoAllow, chatSpeed: cfg.chatSpeed || "balanced", replyLength: cfg.replyLength || "short", replyTone: cfg.replyTone || "", replyStyle: cfg.replyStyle || "", chatModel: cfg.chatModel || "", focusChecks: { ...FOCUS_DEFAULTS, ...cfg.focusChecks }, auth: authStatus(),
     openAtLogin: getOpenAtLogin(), notify: notifyCfg(),
     premium: { launched: premium.LAUNCHED, locked: Object.keys(premium.FEATURES).filter((f) => !hasPremium(f)) },
-    panels: panelList(), building, version: app.getVersion(),
+    panels: panelList(), building, version: app.getVersion(), apps: appsCfg(),
   };
 });
 // Simple on/off and list settings.
@@ -1147,10 +1184,12 @@ ipcMain.handle("set-setting", (_e, key, value) => {
   else if (key === "chatModel" && typeof value === "string" && /^[\w.\-\[\]]{0,60}$/.test(value.trim())) { saveConfig({ chatModel: value.trim() }); rewarmChat(); }
   else if (key === "replyLength" && value in REPLY_LENGTH) { saveConfig({ replyLength: value }); writeInstructions(); rewarmChat(); }
   else if (key === "openAtLogin") setOpenAtLogin(!!value);
+  else if (key === "appsOn" && Array.isArray(value)) { saveConfig({ apps: { ...appsCfg(), on: value.map(String).filter((n) => appsCfg().known.includes(n)) } }); writeInstructions(); rewarmChat(); }
   else return false;
   buildTray();
   return true;
 });
+ipcMain.handle("refresh-apps", () => refreshApps());
 ipcMain.handle("set-hotkey", (_e, which, accel) => {
   if (!DEFAULT_HOTKEYS[which]) return { ok: false, error: "Unknown shortcut." };
   const next = { ...loadConfig().hotkeys, [which]: accel || DEFAULT_HOTKEYS[which] };
@@ -1633,10 +1672,11 @@ ipcMain.handle("approve", async (_e, { ids, always = [] }) => {
   if (!chosen.length) return { ok: false, error: "Those actions are no longer pending. Ask again." };
   const remember = chosen.filter((a) => always.includes(a.id) && a.alwaysRule).map((a) => a.alwaysRule);
   if (remember.length) saveConfig({ autoAllow: [...new Set([...loadConfig().autoAllow, ...remember])] });
+  for (const a of chosen) if (a.mcp) gate.allowOnce(a.mcp.name, a.mcp.input); // exactly that app action, once
   const list = chosen.map((a) => `- ${a.title}: ${a.detail}`).join("\n");
   return chatTurn(
     `[Widget: the user approved these blocked actions, and permissions now allow them:\n${list}\nRetry them now and carry on with the task.]`,
-    { extraAllowed: chosen.map((a) => a.rule) },
+    { extraAllowed: chosen.map((a) => a.rule).filter(Boolean) },
   );
 });
 ipcMain.handle("decline", (_e, { ids }) => {
@@ -1969,6 +2009,7 @@ function buildTray() {
     { label: "Talk", click: () => togglePanel("talk") },
     { label: "Mode", submenu: modeMenuItems() },
     { label: `Listen mode    ${prettyKey(cfg.hotkeys.listen)}`, type: "checkbox", checked: activeMode().id === "listen", click: toggleListenMode },
+    { label: "Spotify on the top widget", type: "checkbox", checked: !!cfg.pill.spotify, click: (i) => setSpotifyOn(i.checked) },
     { label: "Settings", click: () => openSettings() },
     { label: "Setup guide", click: () => openWelcome() },
     { type: "separator" },
@@ -2041,6 +2082,14 @@ app.whenReady().then(() => {
   // A paused tray label goes stale when the pause ends; refresh it now and then.
   setInterval(() => { if (notifyCfg().pausedUntil && notifyCfg().pausedUntil < Date.now()) pauseNotifications(0); }, 60_000);
 
+  spotify = new Spotify({
+    dir: userData(),
+    onState: (s) => broadcast("spotify", s),
+    onMessage: (text) => pushNotification({ kind: "widget", title: "Spotify", body: text, test: true }), // test: shows even if widget alerts are off
+  });
+  if (loadConfig().pill.spotify) spotify.start();
+  gate.start().then(() => { rewarmChat(); if (appsOn().length) refreshApps(); });
+
   widget = makeWindow("index.html", WIDGET.pill);
   placeWidget("pill");
   widget.once("ready-to-show", () => {
@@ -2071,9 +2120,9 @@ app.whenReady().then(() => {
   buildTray();
 });
 
-app.on("will-quit", () => { globalShortcut.unregisterAll(); memory?.stop(); chat?.kill(); listener?.stop(); talker?.stop(); });
+app.on("will-quit", () => { globalShortcut.unregisterAll(); spotify?.stop(); gate.stop(); memory?.stop(); chat?.kill(); listener?.stop(); talker?.stop(); });
 // Also clean up when Cloak exits without a normal quit (app.exit, a crash handler, etc.); the screen-memory
 // helper would otherwise keep the process from closing.
 process.on("exit", () => { try { memory?.stop(); chat?.kill(); } catch {} });
-module.exports = { toggleAll, checkTaskNotifications, listen: () => listener, focus: () => focus, talk: () => talker }; // for test scripts
+module.exports = { toggleAll, checkTaskNotifications, listen: () => listener, focus: () => focus, talk: () => talker, chatOptions }; // for test scripts
 app.on("window-all-closed", (e) => e.preventDefault());
