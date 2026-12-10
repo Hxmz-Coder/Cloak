@@ -17,10 +17,12 @@ function show(section) {
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.s === section));
   document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === `s-${section}`));
   document.querySelector("main").scrollTop = 0;
+  if (section === "apps") refreshApps();
 }
 $("nav").addEventListener("click", (e) => { if (e.target.dataset.s) show(e.target.dataset.s); });
 ov.onSettingsSection((s) => { show(s); refresh(); });
 ov.onPanelShown(refresh);
+ov.onTheme?.((theme) => { if (S) { S.theme = theme; renderAppearance(); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !listening) ov.hidePanel(); });
 
 // ---------- appearance ----------
@@ -29,6 +31,14 @@ const COLORS = [
   ["Blue", "#5b8def"], ["Indigo", "#7b7ff0"], ["Purple", "#a77be6"], ["Pink", "#e06aa6"], ["Graphite", "#9aa0a8"],
 ];
 function renderAppearance() {
+  const material = S.theme.material || "classic";
+  const glass = material === "glass" || material === "starry";
+  $("classicColors").style.display = glass ? "none" : "";
+  $("glassTint").style.display = material === "glass" ? "" : "none";
+  document.querySelectorAll("#materialPick button").forEach((b) => b.classList.toggle("on", b.dataset.v === material));
+  $("corners").value = S.theme.corners ?? 2;
+  $("cornersVal").textContent = ["Sharp", "Sharper", "Default", "Rounder", "Round"][S.theme.corners ?? 2];
+  document.querySelectorAll("#tintPick button").forEach((b) => b.classList.toggle("on", b.dataset.v === (S.theme.tint || "dark")));
   const cur = S.theme.accent.toLowerCase();
   $("swatches").innerHTML = COLORS.map(([name, hex]) =>
     `<button class="sw ${hex === cur ? "on" : ""}" title="${name}" data-hex="${hex}" style="background:${hex}"></button>`).join("") +
@@ -58,13 +68,16 @@ $("opacity").addEventListener("input", () => {
   opTimer = setTimeout(() => ov.setTheme({ opacity: $("opacity").value / 100 }).then((t) => (S.theme = t)), 60);
 });
 $("themeReset").onclick = () => setTheme({ accent: "#d97757", background: "#161413", opacity: 0.95 });
+$("materialPick").addEventListener("click", (e) => { if (e.target.dataset.v) setTheme({ material: e.target.dataset.v }); });
+$("tintPick").addEventListener("click", (e) => { if (e.target.dataset.v) setTheme({ tint: e.target.dataset.v }); });
+$("corners").addEventListener("input", () => { $("cornersVal").textContent = ["Sharp", "Sharper", "Default", "Rounder", "Round"][$("corners").value]; setTheme({ corners: Number($("corners").value) }); });
 // Background color: dark tones that keep text readable (any color via Custom).
 const BACKGROUNDS = [["Charcoal", "#161413"], ["Black", "#050505"], ["Slate", "#141821"], ["Navy", "#0f1630"], ["Forest", "#0f1d16"],
   ["Plum", "#1e1224"], ["Wine", "#24100f"], ["Mocha", "#241a14"]];
 $("bgSwatches").addEventListener("click", (e) => { if (e.target.dataset.hex) setTheme({ background: e.target.dataset.hex }); });
 $("bgSwatches").addEventListener("input", (e) => { if (e.target.id === "customBg") ov.setTheme({ background: e.target.value }); });
 $("bgSwatches").addEventListener("change", (e) => { if (e.target.id === "customBg") setTheme({ background: e.target.value }); });
-// Icon: the Cloak mark, the classic star, or a picture of your own (double-click it to choose another).
+// Icon: the Cloak mark, the classic star, a color ring, or a picture of your own (double-click it to choose another).
 $("iconPick").addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -86,6 +99,8 @@ function renderTop() {
   $("pDate").checked = !!p.date;
   $("pCount").checked = p.taskCount;
   $("pNext").checked = p.nextTask;
+  $("pSpotify").checked = !!p.spotify;
+  renderSpotify();
   document.querySelectorAll("#pStyle button").forEach((b) => b.classList.toggle("on", b.dataset.v === (p.style || "island")));
   $("islandOpts").style.display = p.style === "dot" ? "none" : "";
   document.querySelectorAll("#pPos button").forEach((b) => b.classList.toggle("on", b.dataset.v === (p.position || "center")));
@@ -107,6 +122,17 @@ $("pClock").onchange = () => savePill({ clock: $("pClock").checked });
 $("pDate").onchange = () => savePill({ date: $("pDate").checked });
 $("pCount").onchange = () => savePill({ taskCount: $("pCount").checked });
 $("pNext").onchange = () => savePill({ nextTask: $("pNext").checked });
+$("pSpotify").onchange = () => savePill({ spotify: $("pSpotify").checked }); // switching it on opens the Spotify login if needed
+let spState = { connected: false };
+function renderSpotify() {
+  $("spConnect").style.display = spState.connected ? "none" : "";
+  $("spDisconnect").style.display = spState.connected ? "" : "none";
+  $("spBtns").style.display = S?.pill.spotify || spState.connected ? "" : "none";
+}
+$("spConnect").onclick = () => ov.spotifyLogin();
+$("spDisconnect").onclick = () => ov.spotifyLogout();
+ov.onSpotify((s) => { spState = s; renderSpotify(); });
+ov.spotifyStatus().then((s) => { if (s) { spState = s; renderSpotify(); } });
 $("pStyle").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) savePill({ style: b.dataset.v }); });
 $("pWidgets").addEventListener("change", (e) => {
   const id = e.target.dataset.w;
@@ -395,6 +421,9 @@ function renderClaude() {
   $("autoScan").checked = S.autoScan;
   document.querySelectorAll("#chatSpeed button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.chatSpeed));
   document.querySelectorAll("#replyLength button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.replyLength));
+  document.querySelectorAll("#replyTone button").forEach((b) => b.classList.toggle("on", b.dataset.v === (S.replyTone || "")));
+  if (document.activeElement !== $("replyStyle")) $("replyStyle").value = S.replyStyle || "";
+  if (document.activeElement !== $("chatModel")) $("chatModel").value = S.chatModel || "";
   $("focusOn").checked = S.focusChecks.enabled;
   $("focusEveryRow").style.opacity = S.focusChecks.enabled ? "" : ".45";
   document.querySelectorAll("#focusEvery button").forEach((b) => b.classList.toggle("on", Number(b.dataset.v) === S.focusChecks.everyMin));
@@ -430,6 +459,17 @@ $("replyLength").addEventListener("click", async (e) => {
   S.replyLength = e.target.dataset.v;
   renderClaude();
 });
+$("replyTone").addEventListener("click", async (e) => {
+  if (e.target.dataset.v === undefined) return;
+  await ov.setSetting("replyTone", e.target.dataset.v);
+  S.replyTone = e.target.dataset.v;
+  renderClaude();
+});
+$("replyStyle").addEventListener("change", async () => { S.replyStyle = $("replyStyle").value; await ov.setSetting("replyStyle", S.replyStyle); });
+$("chatModel").addEventListener("change", async () => {
+  const ok = await ov.setSetting("chatModel", $("chatModel").value.trim());
+  if (ok) S.chatModel = $("chatModel").value.trim(); else $("chatModel").value = S.chatModel || "";
+});
 $("clearMem").onclick = async () => { await ov.clearMemory(); $("clearMem").textContent = "Cleared"; };
 $("allowList").addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-i]");
@@ -438,6 +478,44 @@ $("allowList").addEventListener("click", async (e) => {
   await ov.setSetting("autoAllow", S.autoAllow);
   renderClaude();
 });
+
+// ---------- connected apps ----------
+// The claude.ai connectors the Claude CLI can see. Only the ones switched on here load in the chat.
+const APP_HINT = { Gmail: "Read, search and draft email.", "Google Drive": "Find and read your files.", "Google Docs": "Read and write docs.",
+  "Google Calendar": "See and plan events.", Composio: "Canvas and 1000+ other apps." };
+function renderApps(checking) {
+  const a = S.apps || { servers: [], on: [] };
+  const list = a.servers.filter((x) => x.name.startsWith("claude.ai "));
+  $("appList").innerHTML = list.length ? list.map((x) => {
+    const label = x.name.replace(/^claude\.ai /, "");
+    const status = /connected/i.test(x.status) ? "" : ` <b>${esc(x.status)}</b>`;
+    return `<div class="row"><div class="grow"><div class="t">${esc(label)}</div><div class="d">${esc(APP_HINT[label] || "")}${status}</div></div>
+      ${switchHtml(a.on.includes(x.name), `data-app="${esc(x.name)}"`)}</div>`;
+  }).join("") : `<p class="hint">${checking ? "Checking your connectors..." : "No claude.ai connectors found. Make sure Claude is signed in with your subscription (Settings > General), then add connectors on claude.ai."}</p>`;
+}
+let appsChecking = false;
+// `claude mcp list` checks every connector, so this takes a few seconds. Runs each time the section opens.
+async function refreshApps() {
+  if (appsChecking || !S) return;
+  appsChecking = true;
+  renderApps(true);
+  $("appsRefresh").disabled = true;
+  const apps = await ov.refreshApps();
+  S.apps = apps; // S may have been reloaded meanwhile
+  appsChecking = false;
+  $("appsRefresh").disabled = false;
+  renderApps(false);
+}
+$("appList").addEventListener("change", async (e) => {
+  const name = e.target.dataset.app;
+  if (!name) return;
+  const on = new Set(S.apps.on);
+  e.target.checked ? on.add(name) : on.delete(name);
+  S.apps.on = [...on];
+  await ov.setSetting("appsOn", S.apps.on);
+});
+$("appsRefresh").onclick = refreshApps;
+$("appsAdd").onclick = () => ov.openExternal("https://claude.ai/settings/connectors");
 
 // ---------- keyboard ----------
 let listening = null;
@@ -631,12 +709,23 @@ $("codexCheck").onclick = async () => {
 };
 $("rerunSetup").onclick = () => ov.openWelcome("welcome");
 $("restartApp").onclick = () => { $("restartApp").disabled = true; $("restartApp").textContent = "Restarting…"; ov.restartApp(); };
+// Two clicks, so a slip doesn't close everything.
+let quitArmed = null;
+$("quitApp").onclick = () => {
+  if (!quitArmed) {
+    $("quitApp").textContent = "Click again to shut down";
+    quitArmed = setTimeout(() => { quitArmed = null; $("quitApp").textContent = "Shut down"; }, 4000);
+    return;
+  }
+  clearTimeout(quitArmed);
+  $("quitApp").disabled = true; $("quitApp").textContent = "Shutting down…"; ov.quitApp();
+};
 
 // ---------- load ----------
 async function refresh() {
   S = await ov.getSettings();
   syncShortcutMode();
-  renderAppearance(); renderTop(); renderNotify(); renderMemory(await ov.listMemories()); renderFiles(await ov.listMemoryFiles()); renderModes(); renderShortcuts(); renderWidgets(); renderClaude(); renderKeys(); renderAuth();
+  renderAppearance(); renderTop(); renderNotify(); renderMemory(await ov.listMemories()); renderFiles(await ov.listMemoryFiles()); renderModes(); renderShortcuts(); renderWidgets(); renderClaude(); renderApps(appsChecking); renderKeys(); renderAuth();
   $("openAtLogin").checked = S.openAtLogin;
   renderLauncher(await ov.launcherStatus());
   // Cloak Premium (lib/premium.js): nothing is marked until it launches.

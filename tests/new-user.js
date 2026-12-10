@@ -50,7 +50,7 @@ app.on("web-contents-created", (_e, wc) => {
   wc.on("render-process-gone", (_ev, d) => errors.push(`${wc.getTitle()}: renderer crashed (${d.reason})`));
 });
 
-const { toggleAll, checkTaskNotifications, listen, focus, talk } = require("../main.js");
+const { toggleAll, checkTaskNotifications, listen, focus, talk, chatOptions } = require("../main.js");
 const { taskNotifications, NotifyState, DEFAULT_NOTIFY } = require("../lib/notify");
 
 // ---------- helpers ----------
@@ -95,6 +95,169 @@ function makePdf(file, lines) {
 
 // ---------- scenarios ----------
 const SCENARIOS = {
+  // Connected apps (lib/connectors.js): only apps switched on in Settings load, reads run on their own, and every
+  // send/change/delete becomes an approval card with no "always". Offline by default (a stand-in connector list).
+  // CLOAK_TEST_REAL_APPS=1 also asks the real chat to read Gmail and to make a Google Doc (declined, nothing written).
+  async apps() {
+    const { mcpReadOnly, describeDenial } = require("../lib/permissions");
+    const { parseList, Gate } = require("../lib/connectors");
+    const G = "mcp__claude_ai_Gmail__", C = "mcp__claude_ai_Composio__COMPOSIO_";
+    const multi = (...slugs) => ({ tools: slugs.map((tool_slug) => ({ tool_slug, arguments: {} })) });
+    const reads = [[G + "search_threads"], [G + "get_thread"], ["mcp__claude_ai_Google_Drive__read_file_content"], ["mcp__claude_ai_Google_Calendar__list_events"],
+      [C + "SEARCH_TOOLS"], [C + "MULTI_EXECUTE_TOOL", multi("CANVAS_LIST_ASSIGNMENTS", "CANVAS_GET_COURSE")]];
+    const writes = [[G + "send_message"], [G + "create_draft"], [G + "trash_thread"], ["mcp__claude_ai_Google_Docs__update_doc"], ["mcp__claude_ai_Google_Drive__request_access"],
+      ["mcp__claude_ai_Google_Calendar__respond_to_event"], [C + "MANAGE_CONNECTIONS"], [C + "REMOTE_WORKBENCH"], [C + "MULTI_EXECUTE_TOOL", multi("GMAIL_SEND_EMAIL")],
+      [C + "MULTI_EXECUTE_TOOL", multi("CANVAS_LIST_ASSIGNMENTS", "CANVAS_SUBMIT_ASSIGNMENT")], [C + "MULTI_EXECUTE_TOOL", multi("GOOGLEDOCS_CREATE_DOCUMENT")], [C + "MULTI_EXECUTE_TOOL", { tools: [] }]];
+    const wrongR = reads.filter(([n, i]) => !mcpReadOnly(n, i)), wrongW = writes.filter(([n, i]) => mcpReadOnly(n, i));
+    check("app reads run on their own", !wrongR.length, JSON.stringify(wrongR));
+    check("app sends/changes/deletes always ask", !wrongW.length, JSON.stringify(wrongW));
+    const card = describeDenial({ tool_name: G + "send_message", tool_use_id: "t1", tool_input: { to: ["a@b.c"], subject: "Hi", body: "Hello" } }, 0);
+    check("email card says what and to whom, with no always-allow", card.title === "Gmail: Send message" && /to: \["a@b.c"\]/.test(card.detail) && /body: Hello/.test(card.detail) && !card.alwaysRule && !card.rule && card.mcp, JSON.stringify(card));
+    const cv = describeDenial({ tool_name: C + "MULTI_EXECUTE_TOOL", tool_input: { tools: [{ tool_slug: "CANVAS_SUBMIT_ASSIGNMENT", arguments: { course_id: 7 } }] } }, 1);
+    check("Canvas card names the action", cv.title === "Composio: Canvas submit assignment" && /course_id: 7/.test(cv.detail), JSON.stringify(cv));
+    const list = parseList("Checking MCP server health…\n\nclaude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected\nclaude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication\nmy-tool: npx -y thing - - Not checked (folder not trusted)\n");
+    check("reads the CLI's connector list", JSON.stringify(list) === JSON.stringify([{ name: "claude.ai Gmail", status: "Connected" }, { name: "claude.ai Slack", status: "Needs authentication" }, { name: "my-tool", status: "Not checked (folder not trusted)" }]), JSON.stringify(list));
+    // The hook server: reads allowed, writes left to the permission check, an approved call allowed exactly once.
+    const g = new Gate(); await g.start();
+    const hook = async (tool_name, tool_input = {}) => (await (await fetch(`http://127.0.0.1:${g.port}/gate`, { method: "POST", body: JSON.stringify({ tool_name, tool_input }) })).json()).hookSpecificOutput?.permissionDecision || "ask";
+    const send = { to: ["a@b.c"], subject: "Hi" };
+    const r1 = [await hook(G + "search_threads"), await hook(G + "send_message", send)];
+    g.allowOnce(G + "send_message", { subject: "Hi", to: ["a@b.c"] }); // same input, other key order
+    const r2 = [await hook(G + "send_message", { ...send, subject: "Other" }), await hook(G + "send_message", send), await hook(G + "send_message", send)];
+    g.stop();
+    check("hook: read allowed, write asks", r1.join() === "allow,ask", r1.join());
+    check("hook: approved call runs once, a changed one still asks", r2.join() === "ask,allow,ask", r2.join());
+
+    // Settings > Connected apps with a stand-in list (no CLI call).
+    const servers = [{ name: "claude.ai Gmail", status: "Connected" }, { name: "claude.ai Composio", status: "Connected" }, { name: "claude.ai Slack", status: "Needs authentication" }, { name: "my-tool", status: "Not checked" }];
+    const fake = !process.env.CLOAK_TEST_REAL_APPS;
+    if (fake) {
+      ipcMain.removeHandler("refresh-apps");
+      ipcMain.handle("refresh-apps", () => { const cfg = JSON.parse(fs.readFileSync(path.join(profile, "config.json"), "utf8"));
+        cfg.apps = { on: [], ...cfg.apps, known: servers.map((x) => x.name), servers }; fs.writeFileSync(path.join(profile, "config.json"), JSON.stringify(cfg)); return cfg.apps; });
+    }
+    await call("welcome-done", { profile: {}, mode: "general" });
+    let o = chatOptions();
+    check("no apps on: no MCP servers at all", !o.mcpSettings && !/ToolSearch/.test(o.tools));
+    ipcMain.emit("open-settings", {}, "apps"); await wait(1500);
+    const s = await win("Claude Settings");
+    for (let i = 0; i < 120 && !(await js(s, `return document.querySelectorAll("#appList [data-app]").length`)); i++) await wait(500);
+    const rows = await js(s, `return [...document.querySelectorAll("#appList .row")].map((r) => r.querySelector(".t").textContent + "|" + r.querySelector(".d").textContent)`);
+    check("Settings lists the claude.ai connectors (not other MCP servers)", Array.isArray(rows) && rows.some((r) => r.startsWith("Gmail|")) && rows.some((r) => r.startsWith("Composio|Canvas")) && rows.some((r) => /Slack\|.*Needs authentication/.test(r)) && !rows.some((r) => r.startsWith("my-tool")), JSON.stringify(rows));
+    await js(s, `for (const n of ["claude.ai Gmail", "claude.ai Composio"]) { const el = document.querySelector('[data-app="' + n + '"]'); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((r) => setTimeout(r, 300)); } return 1`);
+    await wait(500);
+    const cfg = await call("get-settings");
+    o = chatOptions();
+    const denied = (o.mcpSettings?.deniedMcpServers || []).map((d) => d.serverName).sort();
+    const known = cfg.apps.known;
+    check("switching apps on saves them", ["claude.ai Composio", "claude.ai Gmail"].every((n) => cfg.apps.on.includes(n)), JSON.stringify(cfg.apps.on));
+    check("every other MCP server is denied", denied.length === known.length - 2 && !denied.includes("claude.ai Gmail") && (fake ? denied.join() === "claude.ai Slack,my-tool" : true), denied.join());
+    check("the chat gets ToolSearch and the read-only hook", /ToolSearch/.test(o.tools) && /^http:\/\/127\.0\.0\.1:\d+\/gate$/.test(o.mcpSettings?.hooks?.PreToolUse?.[0]?.hooks?.[0]?.url || ""), JSON.stringify(o.mcpSettings?.hooks));
+    const prompt = fs.readFileSync(path.join(profile, "claude-chat", "system-prompt.txt"), "utf8");
+    check("Claude is told about the connected apps and Canvas", /Connected apps: you can use the user's Gmail, Composio/.test(prompt) && /Canvas/.test(prompt) && /approves it on a card/.test(prompt));
+    await js(s, `const el = document.querySelector('[data-app="claude.ai Composio"]'); el.checked = false; el.dispatchEvent(new Event("change", { bubbles: true })); return 1`); await wait(500);
+    check("switching one off denies it again", (chatOptions().mcpSettings?.deniedMcpServers || []).some((d) => d.serverName === "claude.ai Composio"));
+    s.close();
+
+    if (fake) return;
+    // Real chat (your Claude account and Gmail/Docs, read-only: the doc is declined, so nothing is written).
+    await call("set-setting", "appsOn", known.filter((n) => /Gmail|Google Docs|Google Drive|Composio/.test(n)));
+    await wait(20_000); // the restarted chat connects to the apps in the background
+    let r = await ask("Summarize my latest 3 emails in one line each.", "read Gmail");
+    check("reading email runs without asking", r.ok && !r.approvals?.length && !/can't|cannot|isn't connected|not connected|still connecting/i.test(r.text), r.text || r.error);
+    r = await ask("What's due on Canvas this week?", "read Canvas");
+    check("reading Canvas runs without asking", r.ok && !r.approvals?.length && !/can't|cannot|isn't connected|not connected|still connecting/i.test(r.text), r.text || r.error);
+    r = await ask("Make a Google Doc titled 'Cloak test' with the text 'hello'.", "write Docs");
+    check("making a doc waits for an OK card", r.ok && r.approvals?.length > 0 && r.approvals.every((a) => !a.alwaysRule) && r.approvals.some((a) => /^Google (Drive|Docs):/.test(a.title)), JSON.stringify(r.approvals || r.error));
+    if (r.approvals?.length) await call("decline", { ids: r.approvals.map((a) => a.id) });
+  },
+
+  // Spotify on the top widget: off by default; switched on, it shows the playing track on the pill and the player
+  // in the bar, and goes back to normal when nothing is playing. No Spotify account or Claude calls needed.
+  async spotify() {
+    const { shell } = require("electron");
+    const opened = [];
+    shell.openExternal = async (u) => { opened.push(u); }; // don't open a real browser
+    await call("welcome-done", { profile: {}, mode: "general" });
+    const w = await win("Claude Widget");
+    await wait(800);
+    const st = () => js(w, `return { has: document.body.classList.contains("has-spot"), playing: document.body.classList.contains("sp-playing"),
+      title: document.getElementById("spTitle").textContent, art: getComputedStyle(document.getElementById("spArt")).display,
+      logo: getComputedStyle(document.querySelector(".logo")).display }`);
+    const track = { connected: true, idle: false, playing: true, title: "Test Song", artist: "Tester", art: "", progress: 1000, duration: 60000, at: Date.now() };
+    check("Spotify is off by default", !(await call("get-config")).pill.spotify);
+    w.webContents.send("spotify", track); await wait(200);
+    check("nothing shows while Spotify is switched off", !(await st()).has);
+    await call("set-pill", { ...(await call("get-config")).pill, spotify: true }); await wait(400);
+    check("switching on without an account opens the Spotify login", opened.some((u) => u.startsWith("https://accounts.spotify.com/authorize")), opened.join(" "));
+    w.webContents.send("spotify", track); await wait(200);
+    let s = await st();
+    check("the pill shows the playing track's art and bars", s.has && s.playing && s.title === "Test Song" && s.art === "block", JSON.stringify(s));
+    check("the song art takes the Cloak icon's place", s.logo === "none", JSON.stringify(s));
+    await call("set-pill", { ...(await call("get-config")).pill, style: "dot" }); await wait(300);
+    check("dot style: the dot shows the song art", (s = await st()).art === "block" && s.logo === "none", JSON.stringify(s));
+    await call("set-pill", { ...(await call("get-config")).pill, style: "island" }); await wait(200);
+    check("the chat box says Ask Cloak", (await js(w, `return document.getElementById("input").placeholder`)) === "Ask Cloak");
+    w.webContents.send("spotify", { ...track, playing: false }); await wait(200);
+    check("paused: still shown, bars stop", (s = await st()).has && !s.playing, JSON.stringify(s));
+    w.webContents.send("spotify", { connected: true, idle: true }); await wait(200);
+    check("nothing playing: the pill goes back to normal, Cloak icon back", !(s = await st()).has && s.logo !== "none" && s.art === "none", JSON.stringify(s));
+    await call("set-pill", { ...(await call("get-config")).pill, spotify: false }); await wait(200);
+    w.webContents.send("spotify", track); await wait(200);
+    check("switched off again: hidden", !(await st()).has);
+    // Clicking the song opens its album, clicking an artist opens that artist (only links from the track itself).
+    const { shape, Spotify } = require("../lib/spotify");
+    const t = shape({ is_playing: true, progress_ms: 0, item: { id: "x", name: "S", duration_ms: 1,
+      album: { name: "Al", uri: "spotify:album:AL", external_urls: { spotify: "https://open.spotify.com/album/AL" }, images: [] },
+      artists: [{ name: "A1", uri: "spotify:artist:A1", external_urls: { spotify: "https://open.spotify.com/artist/A1" } }, { name: "A2", uri: "spotify:artist:A2", external_urls: { spotify: "https://open.spotify.com/artist/A2" } }] } });
+    check("track keeps album and each artist's link", t.album.uri === "spotify:album:AL" && t.artists[1].url.endsWith("/artist/A2") && t.artist === "A1, A2");
+    await call("set-pill", { ...(await call("get-config")).pill, spotify: true }); await wait(200);
+    w.webContents.send("spotify", t); await wait(200);
+    check("each artist is its own link", (await js(w, `return [...document.querySelectorAll("#spArtist a")].map((a) => a.textContent).join("|")`)) === "A1|A2");
+    const sp = new Spotify({ dir: profile, onState() {}, onMessage() {} });
+    sp.state = t; opened.length = 0;
+    sp.open("artist", 1); sp.open("album");
+    check("clicking an artist / the song opens that artist / its album", /artist[:/]A2$/.test(opened[0]) && /album[:/]AL$/.test(opened[1]), opened.join(" "));
+    sp.state = { ...t, artists: [{ name: "bad", url: "https://evil.example/x" }] }; opened.length = 0;
+    sp.open("artist", 0);
+    check("never opens a non-Spotify link", opened.length === 0, opened.join(" "));
+  },
+  // The glass surface enters gently, reacts to manual movement, and survives interrupted hides.
+  async "glass-motion"() {
+    await call("welcome-done", { profile: {}, mode: "general" });
+    await call("set-theme", { material: "glass", tint: "dark" });
+    await call("panel-show", "tasks");
+    const t = await win("Claude Tasks");
+    await wait(100);
+    const state = () => js(t, `return { material: document.documentElement.dataset.material, classes: document.body.className, animation: getComputedStyle(document.querySelector(".shell")).animationName }`);
+    check("glass entrance plays on first opening", t?.isVisible() && (await state()).classes.includes("panel-enter"));
+    await wait(550);
+    check("glass entrance finishes", !(await state()).classes.includes("panel-enter"));
+    t.emit("will-move"); await wait(40);
+    check("moving a panel lifts its surface", (await state()).classes.includes("panel-dragging"));
+    await wait(190);
+    check("movement settles after dragging stops", (await state()).classes.includes("panel-settling"));
+    await wait(350);
+    check("movement effect clears", !(await state()).classes.includes("panel-settling"));
+    ipcMain.emit("toggle-panel", {}, "tasks"); await wait(55);
+    check("hiding reports the panel closed immediately", !(await call("panel-show", "notes")).find((p) => p.name === "tasks").visible && (await state()).classes.includes("panel-exit"));
+    await call("panel-show", "tasks"); await wait(60);
+    check("reopening during exit cancels the hide", t.isVisible() && !(await state()).classes.includes("panel-exit") && (await state()).classes.includes("panel-enter"));
+    await wait(230);
+    check("cancelled hide does not close the panel later", t.isVisible() && (await call("get-config")).panels.find((p) => p.name === "tasks").visible);
+    ipcMain.emit("toggle-panel", {}, "tasks"); await wait(240);
+    check("glass panel hides after the exit", !t.isVisible());
+    await call("panel-show", "tasks"); await wait(55);
+    check("reopening a hidden panel replays entrance", t.isVisible() && (await state()).classes.includes("panel-enter"));
+    t.webContents.debugger.attach("1.3");
+    await t.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    check("reduced motion disables glass entrance", (await state()).animation === "none");
+    t.emit("will-move"); await wait(40);
+    check("reduced motion disables movement scaling", await js(t, `return getComputedStyle(document.querySelector(".shell")).transform`) === "none");
+    t.webContents.debugger.detach();
+    await call("set-theme", { material: "classic" }); await wait(560);
+    check("classic panel does not retain motion classes", (await state()).material === "classic" && !(await state()).classes.includes("panel-enter"));
+  },
   // The UI from first launch: setup guide, pill, bar, settings, panels. No Claude answers needed.
   async "first-run"() {
     const wel = await win("Claude Welcome");
@@ -137,6 +300,15 @@ const SCENARIOS = {
     }
     const wb = await js(w, `return document.querySelectorAll("#wbtns .icon-btn").length`);
     check("widget buttons render (tasks, notes, open-all)", wb >= 3, wb);
+    const mixed = await call("panel-show", "tasks"); await wait(250);
+    check("only Tasks is open", mixed.find((p) => p.name === "tasks")?.visible && mixed.some((p) => !p.visible));
+    check("open-all button recognizes partially open widgets", await js(w, `return document.querySelector("#wbtns button:last-child").title`) === "Open all widgets");
+    ipcMain.emit("toggle-all-panels"); await wait(400);
+    const opened = await call("get-config");
+    check("open-all fills in closed widgets", opened.panels.length > 0 && opened.panels.every((p) => p.visible));
+    check("open-all button now offers hide all", await js(w, `return document.querySelector("#wbtns button:last-child").title`) === "Hide all widgets");
+    ipcMain.emit("toggle-all-panels"); await wait(400);
+    check("hide-all hides every widget", (await call("get-config")).panels.every((p) => !p.visible));
 
     // settings sections all render without errors
     ipcMain.emit("open-settings", {}, "appearance"); await wait(1800);
@@ -155,6 +327,11 @@ const SCENARIOS = {
     await wait(300);
     check("theme applies to the bar", /91,\s*141,\s*239/.test(await js(w, `return getComputedStyle(document.documentElement).getPropertyValue("--accent")`)));
     check("settings stays opaque", (await js(s, `return getComputedStyle(document.documentElement).getPropertyValue("--bg-alpha")`)).trim() === "1");
+    await call("set-theme", { material: "glass", tint: "light" }); await wait(300);
+    check("glass styling reaches the bar", await js(w, `return document.documentElement.dataset.material + ":" + document.documentElement.dataset.tint`) === "glass:light");
+    check("glass light tint uses readable dark text", await js(s, `return getComputedStyle(document.documentElement).getPropertyValue("--text").trim()`) === "#1d324b");
+    check("glass hides classic color controls", await js(s, `return getComputedStyle(document.getElementById("classicColors")).display`) === "none");
+    await call("set-theme", { material: "classic" }); await wait(200);
 
     // panels: open, add a task with a time, resize from an edge
     toggleAll(); await wait(1500);
@@ -458,6 +635,34 @@ const SCENARIOS = {
     check("recap gives an answer or a friendly message", (r.ok && r.text.length > 20) || (r.ok === false && /activity|memory/i.test(r.error)), r.error || r.text);
   },
 
+  // Tasks and notes changed by talking to the chat bar.
+  async "chat-edits"() {
+    await call("welcome-done", { profile: {}, mode: "general" });
+    toggleAll(); await wait(1500);
+    await call("notes-set", "Shopping\n- milk\n- eggs\n");
+    for (const it of [{ title: "Finish chem lab report", category: "homework", due: iso(2) }, { title: "Email Prof Lee about the extension", category: "email" }, { title: "Buy poster board", category: "other" }])
+      await call("tasks-add", it);
+    const get = async (re) => (await call("tasks-list")).find((t) => re.test(t.title));
+    let r = await ask("I finished the chem lab report, check it off");
+    check("chat: marks a task done", (await get(/chem lab/i))?.done === true && r.tasksChanged?.length, r.error || r.text);
+    check("chat: no edit block shown in the reply", !/task-edit|```/.test(r.text), r.text);
+    r = await ask("move the email to prof lee to friday at 3pm and rename it to Email Professor Lee");
+    const lee = await get(/lee/i);
+    check("chat: renames and reschedules a task", lee && /professor lee/i.test(lee.title) && new Date(`${lee.due}T12:00`).getDay() === 5 && lee.time === "15:00", JSON.stringify(lee) + " " + (r.error || r.text));
+    r = await ask("delete the poster board task");
+    check("chat: deletes a task", !(await get(/poster/i)), r.error || r.text);
+    r = await ask("oops, I didn't actually finish the chem lab, put it back");
+    check("chat: undoes a done task", (await get(/chem lab/i))?.done === false, r.error || r.text);
+    r = await ask("add bread to my notes");
+    const notes = await call("notes-get");
+    check("chat: adds to notes and keeps what was there", /bread/i.test(notes) && /milk/.test(notes) && /eggs/.test(notes) && r.notesChanged, notes);
+    r = await ask("take eggs off my notes");
+    const notes2 = await call("notes-get");
+    check("chat: removes a line from notes", !/eggs/i.test(notes2) && /milk/.test(notes2) && /bread/i.test(notes2), notes2);
+    r = await ask("what's 2+2?");
+    check("chat: plain questions don't touch notes or tasks", !r.notesChanged && !r.tasksChanged?.length && (await call("notes-get")) === notes2, r.text);
+  },
+
   // Claude builds a mode and a widget for a new user.
   async "builders"() {
     await call("welcome-done", { profile: {}, mode: "general" });
@@ -625,9 +830,12 @@ const SCENARIOS = {
     await call("set-active-mode", "listen");
     await wait(1500);
     check("Listen mode listens", (await call("listen-status")).listening && (await call("listen-status")).mode && (await js(lp, `return !!capture`)));
+    const askedAt = Date.now();
     listen().addTranscript("Okay, next one. Does anyone know the capital of France?");
     let pop = null;
     for (let i = 0; i < 45; i++) { await wait(1000); const n = await island(); if (n.on && /France/.test(n.title)) { pop = n; break; } }
+    transcript.push({ label: "listen mode answer time", a: `${((Date.now() - askedAt) / 1000).toFixed(1)}s: ${pop?.body}` });
+    check("the answer pops up within 8 seconds", pop && Date.now() - askedAt < 8000, `${Date.now() - askedAt} ms`);
     check("in Listen mode the answer pops up to read out", pop && /^Q:/.test(pop.title) && /Paris/.test(pop.body) && pop.body.length < 120, JSON.stringify(pop));
     check("the pop-up has a Copy button", await js(w, `return !!document.querySelector('#nActions [data-act="copy"]')`));
     await clearIsland();
@@ -668,6 +876,17 @@ const SCENARIOS = {
     for (let i = 0; i < 90; i++) { mf = await call("memory-files-list"); if (mf[0]?.status !== "reading") break; await wait(2000); }
     check("the AI reads it and keeps a summary", mf[0]?.status === "ready" && /B214/.test(mf[0].summary), JSON.stringify(mf[0]));
     transcript.push({ label: "pdf summary", a: mf[0]?.summary || mf[0]?.error });
+    check("it also keeps notes of the whole file", /B214/.test(mf[0]?.notes || "") && /Monday/.test(mf[0]?.notes || ""), JSON.stringify(mf[0]));
+    // Listen mode answers a question from the saved file's details.
+    listen().addTranscript("Alright, a quick one about the class rules. On what day of the week are lab notebooks due?");
+    let ans3 = null;
+    for (let i = 0; i < 45 && !ans3; i++) { await wait(2000); ans3 = (await call("listen-status")).feed.find((f) => f.kind === "answer" && /notebooks/i.test(f.q)); }
+    check("Listen answers from a saved file", ans3 && /Monday/i.test(ans3.text), JSON.stringify(ans3));
+    listen().addTranscript("Okay, so in your own words, why do you think people should bother voting in local elections?");
+    let ans4 = null;
+    for (let i = 0; i < 45 && !ans4; i++) { await wait(1000); ans4 = (await call("listen-status")).feed.find((f) => f.kind === "answer" && /local elections/i.test(f.q)); }
+    transcript.push({ label: "listen opinion answer", a: ans4?.text });
+    check("opinion answers sound like a person: short, first person, no AI filler", ans4 && ans4.text.length < 400 && !/as an ai|great question|the answer is|^\s*[-•]/i.test(ans4.text) && /\b(I|I'm|I'd|my|we)\b/.test(ans4.text), JSON.stringify(ans4));
     r = await ask("Where and when is my biology final exam?");
     check("the chat answers from the saved PDF", r.ok && /B214/.test(r.text) && /December 12|Dec\.? 12/i.test(r.text), r.text || r.error);
     const bad = await call("memory-files-add", [path.join(profile, "config.json").replace(/json$/, "exe")]);
@@ -785,7 +1004,7 @@ const SCENARIOS = {
     check("new chat forgets the old conversation", r.ok && /\bno\b/i.test(r.text), r.text);
   },
 };
-function SCENARIO_NAMES() { return ["first-run", "notifications", "chatgpt", "listen", "talk", "student", "practice", "writer-coder", "actions", "notes", "builders", "edge-cases"]; }
+function SCENARIO_NAMES() { return ["first-run", "notifications", "chatgpt", "listen", "talk", "student", "practice", "writer-coder", "actions", "notes", "chat-edits", "builders", "edge-cases", "apps"]; }
 
 // ---------- run ----------
 app.whenReady().then(async () => {

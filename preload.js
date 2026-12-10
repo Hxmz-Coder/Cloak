@@ -5,7 +5,7 @@ const on = (ch) => (cb) => ipcRenderer.on(ch, (_e, data) => cb(data));
 contextBridge.exposeInMainWorld("overlay", {
   platform: process.platform, // "darwin" on a Mac: a few labels and shortcut keys differ
   // main widget
-  setMode: (m, size) => ipcRenderer.send("set-mode", m, size),
+  setMode: (m, size, busy) => ipcRenderer.send("set-mode", m, size, !!busy),
   focus: () => ipcRenderer.send("focus"),
   hideWidget: () => ipcRenderer.send("hide-widget"),
   ask: (payload) => ipcRenderer.invoke("ask", payload),
@@ -19,6 +19,13 @@ contextBridge.exposeInMainWorld("overlay", {
   writeClipboard: (t) => ipcRenderer.send("write-clipboard", t),
   getConfig: () => ipcRenderer.invoke("get-config"),
   setPill: (p) => ipcRenderer.invoke("set-pill", p),
+  // Spotify on the top widget (lib/spotify.js)
+  onSpotify: on("spotify"),
+  spotifyCmd: (c) => ipcRenderer.invoke("spotify-cmd", c),
+  spotifyLogin: () => ipcRenderer.invoke("spotify-login"),
+  spotifyLogout: () => ipcRenderer.invoke("spotify-logout"),
+  spotifyStatus: () => ipcRenderer.invoke("spotify-status"),
+  spotifyOpen: (which, i) => ipcRenderer.send("spotify-open", which, i), // "album" or "artist" (index)
   setShortcuts: (s, modeId) => ipcRenderer.invoke("set-shortcuts", s, modeId),
   resetShortcuts: (modeId) => ipcRenderer.invoke("reset-shortcuts", modeId),
   onCollapse: on("collapse"),
@@ -32,6 +39,7 @@ contextBridge.exposeInMainWorld("overlay", {
   onWidgetStatus: on("widget-status"),
   onPanelsChanged: on("panels-changed"),
   widgetsMenu: () => ipcRenderer.send("widgets-menu"),
+  pinWidget: (name, on) => ipcRenderer.send("pin-widget", name, on),
   toggleAllPanels: () => ipcRenderer.send("toggle-all-panels"),
   onOpenChat: on("open-chat"),
   chatFinished: (info) => ipcRenderer.send("chat-finished", info),
@@ -52,6 +60,9 @@ contextBridge.exposeInMainWorld("overlay", {
   resizePanel: (w, h) => ipcRenderer.send("panel-resize", w, h),
   setPanelBounds: (b) => ipcRenderer.send("panel-set-bounds", b),
   onPanelShown: on("panel-shown"),
+  onPanelHiding: on("panel-hiding"),
+  onPanelHideCancelled: on("panel-hide-cancelled"),
+  onPanelMoving: on("panel-moving"),
 
   // tasks
   scanTasks: (sources) => ipcRenderer.invoke("scan-tasks", sources),
@@ -115,6 +126,7 @@ contextBridge.exposeInMainWorld("overlay", {
   setNotes: (text) => ipcRenderer.invoke("notes-set", text),
   syncNotesNow: () => ipcRenderer.invoke("notes-sync-now"),
   onNotesSync: on("notes-sync"),
+  onNotesChanged: on("notes-changed"), // the AI changed them from the chat bar
 
   // modes
   getModes: () => ipcRenderer.invoke("get-modes"),
@@ -136,6 +148,7 @@ contextBridge.exposeInMainWorld("overlay", {
   openExternal: (url) => ipcRenderer.send("open-external", url),
   openWelcome: (step) => ipcRenderer.send("open-welcome", step),
   restartApp: () => ipcRenderer.send("restart-app"),
+  quitApp: () => ipcRenderer.send("quit-app"),
   setProvider: (p) => ipcRenderer.invoke("set-provider", p),
   codexStatus: () => ipcRenderer.invoke("codex-status"),
   installCodex: () => ipcRenderer.send("install-codex"),
@@ -149,6 +162,7 @@ contextBridge.exposeInMainWorld("overlay", {
   getTheme: () => ipcRenderer.invoke("get-theme"),
   onTheme: on("theme"),
   onPillChanged: on("pill-changed"),
+  onSoundChanged: on("sound-changed"),
   onShortcutsChanged: on("shortcuts-changed"),
 
   // settings
@@ -160,6 +174,7 @@ contextBridge.exposeInMainWorld("overlay", {
   launcherStatus: () => ipcRenderer.invoke("launcher-status"),
   launcherDesktop: () => ipcRenderer.invoke("launcher-desktop"),
   setSetting: (key, value) => ipcRenderer.invoke("set-setting", key, value),
+  refreshApps: () => ipcRenderer.invoke("refresh-apps"), // Settings > Connected apps: re-reads the claude.ai connectors
   setHotkey: (which, accel) => ipcRenderer.invoke("set-hotkey", which, accel),
   clearMemory: () => ipcRenderer.invoke("clear-memory"),
   resetPositions: () => ipcRenderer.invoke("reset-positions"),

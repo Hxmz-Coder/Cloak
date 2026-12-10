@@ -6,12 +6,16 @@ const { pathToFileURL } = require("url");
 const { runClaude, friendlyError, findClaude, setAuth, cliEnv } = require("./lib/claude");
 const { spawn, execFileSync } = require("child_process");
 const { ChatSession } = require("./lib/chat");
-const { TOOLS, AUTO_ALLOWED, describeDenial } = require("./lib/permissions");
+const { WEB_SEARCH_POLICY } = require("./lib/web-search");
+const { TOOLS, AUTO_ALLOWED, describeDenial, mcpApp } = require("./lib/permissions");
+const connectors = require("./lib/connectors");
 const { ScreenMemory } = require("./lib/memory");
-const { TaskStore, extractTaskBlocks, scanSchema } = require("./lib/tasks");
+const { TaskStore, extractTaskBlocks, extractTaskEdits, scanSchema } = require("./lib/tasks");
 const { MemoryStore, extractMemoryBlocks } = require("./lib/memories");
-const { Listener } = require("./lib/listen");
+const { recall } = require("./lib/memory-recall");
+const { Listener, ANSWER_RULES } = require("./lib/listen");
 const { Talker } = require("./lib/talk");
+const { Spotify } = require("./lib/spotify");
 const launcher = require("./lib/launcher");
 const { FocusChecker, FOCUS_DEFAULTS } = require("./lib/focus");
 const premium = require("./lib/premium");
@@ -84,13 +88,21 @@ Work autonomously. When a request takes several steps, carry them all out withou
 
 Some actions need the user's approval: shell commands that change things, creating or editing files, and opening web pages. When one of these is denied, that is expected: the widget automatically shows the user an Allow button for exactly that action, and if they allow it you'll be asked to retry. So finish everything else you can, then say in one short line what you're waiting on (e.g. "Waiting for your OK to create notes.txt."). Don't explain permission settings, don't suggest starting a new session or running it themselves, and never try to get around a block another way.
 
+${WEB_SEARCH_POLICY}
+
 Screenshots: when the user's message lists screenshot paths, open them with the Read tool before answering.
 
 Task list: the user has a task list widget. To add tasks to it, put a fenced code block with the language "tasks" in your reply, one task per line as "category | title | due | time", where category is homework, email, unfinished or other, due is an optional YYYY-MM-DD date, and time is an optional 24-hour HH:MM (only with a due date). Put dates and times in those fields, not in the title. Example: "homework | Study for biology quiz | 2026-10-17 | 16:00". The widget removes the block and adds the tasks. Add tasks when the user asks, or when you notice something they clearly need to do later. Don't add duplicates of their open tasks.
+To change tasks already on the list (the widget context shows each one's id), put a fenced code block with the language "task-edit" in your reply, one change per line:
+done | <id>   (mark it done)
+undo | <id>   (put a finished task back on the list)
+delete | <id>
+edit | <id> | title: <new title> | due: <YYYY-MM-DD or none> | time: <HH:MM or none> | category: <category>   (include only the fields that change)
+Do this whenever the user asks to finish, check off, rename, reschedule, move or remove tasks, then confirm in one short line. If it's unclear which task they mean, ask.
 
-Memory: the user can ask you to remember things. What they've asked you to remember is listed in the widget context with each message; use it. To save something new (when they ask you to remember it, or tell you a lasting fact or preference about themselves), put a fenced code block with the language "memory" in your reply, one fact per line, each a complete sentence that makes sense on its own later (e.g. "The user's biology exam is on Friday, October 23 at 3 PM."). The widget removes the block and saves it. Mention briefly that you'll remember it. Never save passwords or other secrets. Files the user saved to memory are listed there too, each with a summary and its path: open one with the Read tool when you need more than the summary.
+Memory: the user can ask you to remember things. What they've asked you to remember is listed in the widget context with each message; use it. To save something new (when they ask you to remember it, or tell you a lasting fact or preference about themselves), put a fenced code block with the language "memory" in your reply, one fact per line, each a complete sentence that makes sense on its own later (e.g. "The user's biology exam is on Friday, October 23 at 3 PM."). The widget removes the block and saves it. Mention briefly that you'll remember it. Never save passwords or other secrets. Files the user saved to memory are listed there too, each with a summary and its path: open one with the Read tool when you need more than the summary. When the user asks you to recall memory, use the memory-first lookup in widget context; if it cannot answer, search normally for public information when useful, but never invent a missing personal memory.
 
-Notes: the user keeps personal notes in a notes widget. They are the user's own writing; you only see them when they're included in a message. Never rewrite or "submit" them.
+Notes: the user keeps personal notes in a notes widget. They are the user's own writing; they're included in the widget context when the user mentions their notes. Only change them when the user asks. To add lines to the end, put a fenced code block with the language "notes-add" in your reply containing exactly the text to add. To change or remove something already there, put a fenced code block with the language "notes" containing the complete new notes (everything, not just the changed part; keep the rest exactly as it was). The widget removes the block and updates the notes.
 
 Style: concise and direct. Use short markdown (bullets, code blocks) when it helps.`;
 
@@ -120,9 +132,23 @@ const REPLY_LENGTH = {
   normal: `\n\nAnswer length: keep replies concise, usually under 150 words. No preamble or closing summary.`,
   detailed: "",
 };
-const replyLengthRule = () => REPLY_LENGTH[loadConfig().replyLength] ?? REPLY_LENGTH.short;
+// Personalization (Settings > Claude & privacy): a tone preset and the user's own words about how Claude should talk.
+// Both empty means Claude answers as it normally does, within the length above.
+const REPLY_TONE = {
+  friendly: "Tone: warm, friendly and encouraging.",
+  professional: "Tone: professional and precise, like a good colleague's email.",
+  casual: "Tone: relaxed and conversational, like texting a smart friend.",
+  direct: "Tone: blunt and direct. No small talk or hedging.",
+};
+const stylePrompt = () => {
+  const cfg = loadConfig();
+  const custom = String(cfg.replyStyle || "").trim().slice(0, 600);
+  const parts = [REPLY_TONE[cfg.replyTone], custom && `The user's own preferences for how you respond (follow them, even over the length above if they ask for more detail): ${custom}`].filter(Boolean);
+  return parts.length ? "\n\n" + parts.join("\n") : "";
+};
+const replyLengthRule = () => (REPLY_LENGTH[loadConfig().replyLength] ?? REPLY_LENGTH.short) + stylePrompt();
 function writeInstructions() {
-  const text = systemPrompt() + modePrompt(activeMode()) + replyLengthRule();
+  const text = systemPrompt() + (provider() === "claude" ? connectors.instructions(appsOn()) : "") + modePrompt(activeMode()) + replyLengthRule();
   fs.writeFileSync(path.join(workDir(), "system-prompt.txt"), text);
   fs.writeFileSync(path.join(workDir(), "AGENTS.md"), text);
 }
@@ -150,16 +176,16 @@ const PANELS = {
   settings: { file: "settings.html", size: [800, 600], min: [800, 600], label: "Settings", standalone: true, fixed: true },
   welcome: { file: "welcome.html", size: [760, 580], min: [760, 580], label: "Welcome", standalone: true, fixed: true },
 };
-const DEFAULT_THEME = { accent: "#d97757", opacity: 0.95, background: "#161413", icon: "cloak", iconData: null };
+const DEFAULT_THEME = { accent: "#d97757", opacity: 0.95, background: "#161413", material: "classic", tint: "dark", icon: "cloak", iconData: null, corners: 2 };
 const DEFAULT_HOTKEYS = { toggle: "CommandOrControl+Shift+Space", capture: "CommandOrControl+Shift+S", listen: "CommandOrControl+Alt+L" };
 
-const DEFAULT_PILL = { label: "Claude", style: "island", clock: false, date: false, taskCount: false, nextTask: false, widgets: [], showMode: true, position: "center" };
+const DEFAULT_PILL = { label: "Claude", style: "island", clock: false, date: false, taskCount: false, nextTask: false, widgets: [], showMode: true, position: "center", spotify: false };
 
 const AUTO_SCAN_EVERY_MS = 40 * 60_000;
 
 let widget, tray;
 const panels = {};     // name -> BrowserWindow
-let memory, tasks, widgets, memories, listener, talker;
+let memory, tasks, widgets, memories, listener, talker, spotify;
 let building = false;
 const widgetIdBySender = new Map(); // webContents id -> custom widget id
 const widgetStatus = {};            // custom widget id -> status line it offers the pill
@@ -217,8 +243,18 @@ function applyMode() {
   const mode = activeMode();
   writeInstructions();
   broadcast("mode-changed", { id: mode.id, name: mode.name, shortcuts: mode.shortcuts });
-  chat?.warm();
+  rewarmChat();
   syncListenToMode();
+}
+// The chat's Claude process (about 180 MB) runs only while you're chatting: it starts when the chat bar opens, and
+// is put away after a while without use. The conversation continues where it was the next time.
+const CHAT_REST_AFTER_MS = 10 * 60_000;
+let chatUsedAt = 0;
+function warmChat() { chatUsedAt = Date.now(); chat?.warm(); }
+// A setting changed: restart the process with it, but only if one is running (otherwise the next message picks it up).
+function rewarmChat() { if (chat?.proc) chat.warm(); }
+function restIdleChat() {
+  if (chat?.proc && !chat.turn && Date.now() - chatUsedAt > CHAT_REST_AFTER_MS) chat.kill();
 }
 function setActiveMode(id) {
   if (!getModes().some((m) => m.id === id)) return false;
@@ -237,10 +273,13 @@ function modeMenuItems() {
 const readNotes = () => { try { return fs.readFileSync(notesPath(), "utf8"); } catch { return ""; } };
 
 // ---------- main widget ----------
-function placeWidget(mode, size) {
+function placeWidget(mode, size, busy = false) {
   let [w, h] = WIDGET[mode] || WIDGET.pill;
   if (mode === "bar" && size) h = Math.min(size, 360);
-  if (mode === "pill" && size) w = Math.max(56, Math.min(size, 560));
+  if (mode === "pill" && size) {
+    w = Math.max(56, Math.min(size, 560));
+    if (busy) h += 24;
+  }
   if (mode === "notify" && size) h = Math.max(70, Math.min(size, 240));
   const { workArea } = screen.getPrimaryDisplay();
   const pos = loadConfig().pill.position;
@@ -320,7 +359,8 @@ function defaultBounds(name) {
     return { x, y: workArea.y + 64, width: w, height: h };
   }
   // Custom widgets: start on the left, cascading so new ones don't stack exactly.
-  const n = Object.keys(panels).filter((k) => !PANELS[k]).length;
+  const customs = widgets.list().filter((w) => !PANELS[w.id]).map((w) => w.id);
+  const n = customs.includes(name) ? customs.indexOf(name) : customs.length;
   return { x: workArea.x + 24 + (n % 5) * 28, y: workArea.y + 64 + (n % 5) * 28, width: w, height: h };
 }
 function savedBounds(name) {
@@ -341,16 +381,26 @@ function createPanel(name) {
   const remember = () => {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      if (win.isDestroyed() || !win.isVisible()) return;
-      saveConfig({ panelBounds: { ...loadConfig().panelBounds, [name]: win.getBounds() } });
+      if (win.isDestroyed() || !win.isVisible() || overviewBounds.has(name)) return;
+      const bounds = win.getBounds();
+      saveConfig({ panelBounds: { ...loadConfig().panelBounds, [name]: bounds } });
     }, 400);
   };
   win.on("move", remember);
+  if (!spec.fixed && !spec.standalone) win.on("will-move", () => {
+    if (win.isVisible() && !panelHideTimers.has(name) && !win.webContents.isDestroyed()) {
+      overviewBounds.delete(name);
+      win.webContents.send("panel-moving");
+    }
+  });
   win.on("resize", remember);
   if (name === "listen" || name === "talk") win.webContents.setBackgroundThrottling(false); // keeps listening while minimized
   // Closed some other way than our hide (e.g. Alt+F4): forget it, or the next click hits a destroyed window.
   const wcId = win.webContents.id;
   win.on("closed", () => {
+    clearTimeout(panelHideTimers.get(name));
+    panelHideTimers.delete(name);
+    overviewBounds.delete(name);
     widgetIdBySender.delete(wcId);
     if (panels[name] === win) { delete panels[name]; notifyPanels(); }
   });
@@ -359,7 +409,7 @@ function createPanel(name) {
   win.webContents.on("render-process-gone", (_e, d) => {
     if (d.reason === "clean-exit" || panels[name] !== win) return;
     destroyPanel(name);
-    if (name === "listen" || name === "talk") { createPanel(name); syncListenToMode(); } // they keep running in the background
+    if (name === "listen" || name === "talk") syncListenToMode(); // rebuilt right away if it was listening or talking
   });
   panels[name] = win;
   return win;
@@ -373,10 +423,15 @@ function panelWindow(name) {
 }
 // Really on screen. A minimized window (after sleep, or "show desktop") counts as hidden, so a click brings it back
 // instead of "hiding" it.
-const isShowing = (name) => usable(panels[name]) && panels[name].isVisible() && !panels[name].isMinimized();
+const panelHideTimers = new Map();
+const overviewBounds = new Map();
+const isShowing = (name) => usable(panels[name]) && panels[name].isVisible() && !panels[name].isMinimized() && !panelHideTimers.has(name);
 function destroyPanel(name) {
   const win = panels[name];
   if (!win) return;
+  clearTimeout(panelHideTimers.get(name));
+  panelHideTimers.delete(name);
+  overviewBounds.delete(name);
   delete panels[name];
   widgetIdBySender.delete(win.webContents.id);
   win.destroy();
@@ -389,25 +444,131 @@ function notifyPanels() {
   notifyTimer = setTimeout(() => widget?.webContents.send("panels-changed", panelList()), 50);
 }
 // Panels that Ctrl+Shift+Space brings up: Tasks, Notes and your custom widgets, unless you turned one off.
-const hotkeyPanels = () => Object.keys(panels).filter((n) => !panelSpec(n)?.standalone && loadConfig().panelEnabled[n] !== false);
+// (Panels are only loaded while they're in use, so this goes by what exists, not by which windows are open.)
+const allPanelNames = () => ["tasks", "notes", "listen", "talk", ...widgets.list().filter((w) => !PANELS[w.id]).map((w) => w.id)];
+const hotkeyPanels = () => allPanelNames().filter((n) => loadConfig().panelEnabled[n] !== false);
+
+// ---------- memory: only keep a panel's page loaded while it's needed ----------
+// Every panel is its own page process (60-90 MB each). They're created the first time they're shown, and a panel
+// that has sat hidden for a few minutes is unloaded again, unless it's doing something in the background.
+const UNLOAD_HIDDEN_AFTER_MS = 3 * 60_000;
+const hiddenSince = new Map(); // name -> when it was first seen hidden
+const backgroundCache = new Map(); // widget id -> { mtime, bg }
+// A custom widget that talks to the pill, pops notifications or runs focus sessions (a Pomodoro) works while hidden.
+function runsInBackground(id) {
+  try {
+    const file = widgets.indexFile(id);
+    const mtime = fs.statSync(file).mtimeMs;
+    const hit = backgroundCache.get(id);
+    if (hit && hit.mtime === mtime) return hit.bg;
+    const bg = /pill\s*\.\s*(notify|setStatus)|overlay\s*\.\s*focus\s*\(/.test(fs.readFileSync(file, "utf8"));
+    backgroundCache.set(id, { mtime, bg });
+    return bg;
+  } catch { return false; }
+}
+function keepLoaded(name) {
+  if (name === "listen") return !!listener?.listening || !!listener?.engine || !!listener?.manual;
+  if (name === "talk") return !!talker?.active || (!!talker && talker.status !== "off");
+  if (name === "settings") return building;
+  if (!panelSpec(name)?.custom) return false;
+  return runsInBackground(name) || (loadConfig().pill.widgets || []).includes(name) || (focus?.sessions?.get(name) || 0) > Date.now();
+}
+function unloadIdlePanels() {
+  const now = Date.now();
+  for (const name of Object.keys(panels)) {
+    const w = panels[name];
+    if (!usable(w)) continue;
+    if (w.isVisible() || panelHideTimers.has(name) || capturing || keepLoaded(name)) { hiddenSince.delete(name); continue; }
+    if (!hiddenSince.has(name)) hiddenSince.set(name, now);
+    else if (now - hiddenSince.get(name) >= UNLOAD_HIDDEN_AFTER_MS) { hiddenSince.delete(name); destroyPanel(name); }
+  }
+  for (const name of hiddenSince.keys()) if (!panels[name]) hiddenSince.delete(name);
+}
 const anyPanelVisible = () => Object.keys(panels).some((n) => !panelSpec(n)?.standalone && isShowing(n));
 function showPanel(name, focus) {
   const w = panelWindow(name);
   if (!w) return;
+  const wasVisible = isShowing(name);
+  const wasHiding = panelHideTimers.has(name);
+  const wasOverview = overviewBounds.has(name);
+  clearTimeout(panelHideTimers.get(name));
+  panelHideTimers.delete(name);
+  if (wasHiding) w.webContents.send("panel-hide-cancelled");
   if (w.isMinimized()) w.restore();
+  overviewBounds.delete(name);
   w.setBounds(savedBounds(name));
   if (focus) { w.show(); w.focus(); } else w.showInactive();
-  w.webContents.send("panel-shown");
+  if (!w.webContents.isLoading()) w.webContents.send("panel-shown", !wasVisible || wasOverview);
+  else w.webContents.once("did-finish-load", () => {
+    if (panels[name] === w && isShowing(name)) w.webContents.send("panel-shown", !wasVisible || wasOverview);
+  });
   notifyPanels();
 }
-function hidePanel(name) { panels[name]?.hide(); notifyPanels(); }
+function hidePanel(name, immediate = false) {
+  const w = panels[name];
+  if (!w) return;
+  overviewBounds.delete(name);
+  const wasHiding = panelHideTimers.has(name);
+  if (wasHiding && !immediate) return;
+  clearTimeout(panelHideTimers.get(name));
+  panelHideTimers.delete(name);
+  if (wasHiding) w.webContents.send("panel-hide-cancelled");
+  if (!w.isVisible()) return;
+  if (!immediate && ["glass", "starry"].includes(loadConfig().theme.material) && !panelSpec(name)?.standalone && !w.isMinimized() && !w.webContents.isLoading()) {
+    w.webContents.send("panel-hiding");
+    const timer = setTimeout(() => {
+      panelHideTimers.delete(name);
+      if (usable(w) && panels[name] === w) {
+        w.hide();
+        notifyPanels();
+      }
+    }, 190);
+    panelHideTimers.set(name, timer);
+    notifyPanels();
+    return;
+  }
+  w.hide();
+  notifyPanels();
+}
 function togglePanel(name) { isShowing(name) ? hidePanel(name) : showPanel(name); }
+
+// Overview tiles are temporary: individual widgets always reopen at their own saved positions.
+function showOverview(names) {
+  const items = names.filter((name) => panelSpec(name) && !panelSpec(name).standalone);
+  if (!items.length) return;
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const gap = 14, margin = 24;
+  const cols = Math.ceil(Math.sqrt(items.length * area.width / area.height));
+  const rows = Math.ceil(items.length / cols);
+  const tileW = Math.floor((area.width - margin * 2 - gap * (cols - 1)) / cols);
+  const tileH = Math.floor((area.height - margin * 2 - gap * (rows - 1)) / rows);
+  items.forEach((name, i) => {
+    const w = panelWindow(name);
+    if (!w) return;
+    const original = savedBounds(name);
+    clearTimeout(panelHideTimers.get(name));
+    panelHideTimers.delete(name);
+    w.webContents.send("panel-hide-cancelled");
+    overviewBounds.set(name, original);
+    const x = area.x + margin + (i % cols) * (tileW + gap);
+    const y = area.y + margin + Math.floor(i / cols) * (tileH + gap);
+    const [minW, minH] = panelSpec(name).min;
+    const width = Math.min(tileW, Math.max(minW, original.width));
+    const height = Math.min(tileH, Math.max(minH, original.height));
+    w.setBounds({ x: x + Math.max(0, Math.floor((tileW - width) / 2)), y: y + Math.max(0, Math.floor((tileH - height) / 2)), width, height });
+    if (w.isMinimized()) w.restore();
+    w.showInactive();
+    if (!w.webContents.isLoading()) w.webContents.send("panel-shown", true);
+    else w.webContents.once("did-finish-load", () => { if (panels[name] === w && w.isVisible()) w.webContents.send("panel-shown", true); });
+  });
+  notifyPanels();
+}
 
 // After the PC wakes up or is unlocked: rebuild any window whose page didn't survive, and have the visible ones
 // repaint (a graphics reset during sleep can leave see-through windows blank). Same for the top widget.
 function recoverWindows() {
   for (const name of Object.keys(panels)) {
-    if (!usable(panels[name])) { destroyPanel(name); if (name === "listen" || name === "talk") { createPanel(name); syncListenToMode(); } }
+    if (!usable(panels[name])) { destroyPanel(name); if (name === "listen" || name === "talk") syncListenToMode(); }
     else if (panels[name].isVisible()) panels[name].webContents.invalidate();
   }
   if (widget && !widget.isDestroyed()) {
@@ -443,7 +604,7 @@ async function captureScreen() {
   capturing = true;
   const wereVisible = Object.entries(panels).filter(([, w]) => w.isVisible()).map(([n]) => n);
   widget.hide();
-  wereVisible.forEach(hidePanel);
+  wereVisible.forEach((n) => hidePanel(n, true));
   await new Promise((r) => setTimeout(r, 220)); // let the widgets disappear before capturing
   try {
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -455,7 +616,7 @@ async function captureScreen() {
     const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
     return src ? src.thumbnail.toPNG().toString("base64") : null;
   } finally {
-    wereVisible.forEach((n) => panels[n].showInactive());
+    wereVisible.forEach((n) => panels[n]?.showInactive());
     focusWidget();
     capturing = false;
   }
@@ -500,18 +661,36 @@ const CHAT_SPEEDS = {
   balanced: { model: "sonnet", effort: "low" },
   smart: { model: "opus", effort: "medium" },
 };
+// ---------- connected apps (lib/connectors.js, Settings > Connected apps) ----------
+const gate = new connectors.Gate();
+const appsCfg = () => ({ known: [], on: [], servers: [], ...loadConfig().apps });
+const appsOn = () => appsCfg().on;
+// Re-reads which servers the CLI can see, so every one that isn't switched on stays denied.
+async function refreshApps() {
+  const servers = await connectors.listServers(workDir());
+  if (!servers) return appsCfg();
+  const known = [...new Set([...appsCfg().known, ...servers.map((x) => x.name)])];
+  saveConfig({ apps: { ...appsCfg(), known, servers } });
+  rewarmChat();
+  return appsCfg();
+}
 function chatOptions() {
   const cfg = loadConfig();
+  const apps = appsCfg();
+  const useApps = apps.on.length > 0 && gate.port > 0;
   return {
     cwd: workDir(),
-    tools: TOOLS,
+    tools: useApps ? TOOLS + ",ToolSearch" : TOOLS, // the apps' tools are deferred: ToolSearch loads them
+    ...(useApps ? { mcpSettings: gate.settings(apps.known, apps.on) } : {}),
     allowedTools: [...AUTO_ALLOWED, ...cfg.autoAllow.filter((r) => r !== codex.WRITE_RULE)],
     addDirs: [os.homedir()],
     systemPromptFile: path.join(workDir(), "system-prompt.txt"),
     ...(CHAT_SPEEDS[cfg.chatSpeed] || CHAT_SPEEDS.balanced),
+    ...(cfg.chatModel ? { model: cfg.chatModel } : {}),       // a model picked in Settings wins over the speed preset's
     mode: activeMode().id + ":" + activeMode().instructions, // a mode change restarts the chat with the new instructions
     auth: authSignature(),                                    // so does switching between subscription and API key
     length: loadConfig().replyLength || "short",              // and changing the answer length
+    style: stylePrompt(),                                     // or how Claude should talk
   };
 }
 
@@ -533,9 +712,18 @@ function saveHistory(messages) {
 // display: what to show as your message in the chat (null for follow-ups like approvals).
 async function chatTurn(prompt, { display = null, image = false, extraAllowed = [] } = {}) {
   const remembered = hasPremium("memory") ? memories.context() : "";
+  let recalled = "";
+  if (hasPremium("memory") && display !== null) {
+    try { recalled = (await recall(display || prompt, memories, runAI, { mode: activeMode().id, cwd: workDir() }))?.context || ""; }
+    catch { recalled = "Memory lookup is unavailable. Check the saved memories below; if they don't answer, search normally for public information, or say a missing personal detail isn't saved."; }
+  }
   const heard = listenContext(5);
-  const context = `[Widget context. Mode: ${activeMode().name}. Now: ${todayLine()}, ${new Date().toLocaleTimeString()}. Open tasks:\n${tasks.summary()}` +
+  const notesWanted = /\bnotes?\b|notepad/i.test(display || prompt);
+  const visibleWidgets = panelList().filter((p) => p.visible).map((p) => p.label);
+  const context = `[Widget context. Mode: ${activeMode().name}. Now: ${todayLine()}, ${new Date().toLocaleTimeString()}. Visible widgets: ${visibleWidgets.length ? visibleWidgets.join(", ") : "none"}. Tasks:\n${tasks.forChat()}` +
+    (notesWanted ? `\nThe user's notes (Notes widget):\n${readNotes().slice(0, 6000) || "(empty)"}` : "") +
     (remembered ? `\nThings the user asked you to remember:\n${remembered}` : "") +
+    (recalled ? `\n${recalled}` : "") +
     (heard ? `\nListen is on. What's been playing on the user's computer (last few minutes, transcribed):\n${heard}` : "") + "]" +
     (declinedNote ? `\n[Widget: ${declinedNote}]` : "");
   declinedNote = "";
@@ -545,7 +733,7 @@ async function chatTurn(prompt, { display = null, image = false, extraAllowed = 
   saveHistory(history);
 
   const onEvent = (ev) => {
-    if (ev.type === "tool") ev.label = TOOL_LABELS[ev.name] || `Using ${ev.name}`;
+    if (ev.type === "tool") ev.label = TOOL_LABELS[ev.name] || (ev.name.startsWith("mcp__") ? `Using ${mcpApp(ev.name)}` : `Using ${ev.name}`);
     widget?.webContents.send("chat-event", ev);
   };
   let res = await chat.send(full, { onEvent, extraAllowed });
@@ -562,24 +750,53 @@ async function chatTurn(prompt, { display = null, image = false, extraAllowed = 
   const { json } = res;
   if (json.is_error) return { ok: false, error: aiError(json.result || `${aiName()} returned an error (${json.subtype}).`) };
 
+  reportUsage(json);
   let text = json.result || "";
   if (json.subtype === "error_max_turns") text += "\n\n_(Stopped after too many steps. Say \"continue\" to keep going.)_";
   const { text: noMemory, facts } = extractMemoryBlocks(text);
   const learned = facts.length && hasPremium("memory") ? memories.add(facts, "claude") : [];
   const { text: cleaned, items } = extractTaskBlocks(noMemory);
   const added = items.length ? tasks.add(items, "claude") : []; // the reply says so (and the answer notification, if you're away)
+  const { text: noEdits, edits } = extractTaskEdits(cleaned);
+  const tasksChanged = edits.length ? tasks.applyEdits(edits) : [];
+  const { text: final, changed: notesChanged } = applyNotesBlocks(noEdits);
 
   pendingApprovals = new Map();
   const approvals = (json.permission_denials || []).map((d, i) => (d.codex ? codex.describeCodexRequest(d) : describeDenial(d, i)));
   for (const a of approvals) pendingApprovals.set(a.id, a);
-  const shown = approvals.length ? tidyBlockedText(cleaned) : cleaned;
+  const shown = approvals.length ? tidyBlockedText(final) : final;
   history.push({ role: "bot", text: shown, time: Date.now() });
   saveHistory(history);
-  return { ok: true, text: shown, approvals, tasksAdded: added.map((t) => t.title), remembered: learned.map((m) => m.text) };
+  return { ok: true, text: shown, approvals, tasksAdded: added.map((t) => t.title), tasksChanged, notesChanged, remembered: learned.map((m) => m.text) };
+}
+
+// ```notes-add (append) and ```notes (replace everything) blocks from a chat reply. The Notes widget updates.
+function applyNotesBlocks(text) {
+  let notes = null;
+  const cleaned = text.replace(/```notes(-add)?[ \t]*\n([\s\S]*?)```/g, (_, add, body) => {
+    const current = notes ?? readNotes();
+    const lines = body.replace(/\s+$/, "");
+    notes = add ? current.replace(/\s+$/, "") + (current.trim() ? "\n" : "") + lines + "\n" : lines + "\n";
+    return "";
+  });
+  if (notes === null) return { text, changed: false };
+  fs.writeFileSync(notesPath(), notes);
+  panels.notes?.webContents.send("notes-changed", notes);
+  if (loadConfig().notesSync !== false) scheduleNotesSync();
+  return { text: cleaned.replace(/\n{3,}/g, "\n\n").trim(), changed: true };
 }
 
 // The CLI tells Claude "no prompt could be shown", and Claude tends to repeat that. The widget's Allow
 // card *is* the prompt, so drop those sentences when a card is shown.
+// Tells the chat bar how full the conversation is: what the latest request carried, out of the model's window, and the
+// tokens this conversation has used in all.
+let usageTotal = 0;
+function reportUsage(json) {
+  const u = json.usage || {};
+  usageTotal += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
+  const [model, info] = Object.entries(json.modelUsage || {})[0] || [];
+  widget?.webContents.send("chat-event", { type: "usage", context: (chat.lastContext || 0) + (u.output_tokens || 0), window: info?.contextWindow || 200000, total: usageTotal, model: model || "" });
+}
 function tidyBlockedText(text) {
   const noise = /approval prompt|can'?t show|cannot show|no way to show|unable to show|denied automatically|automatically denied|permission (settings|mode)|new session|run (it|them|this) yourself|didn'?t try another way/i;
   const kept = text.split("\n").map((line) =>
@@ -748,6 +965,7 @@ ipcMain.on("chat-finished", (_e, { watching, text, approvals }) => {
 ipcMain.handle("set-notify", (_e, patch) => {
   const next = { ...notifyCfg(), ...patch };
   saveConfig({ notify: next });
+  widget?.webContents.send("sound-changed", next.sound !== false); // the bar's mute button follows
   buildTray();
   return next;
 });
@@ -759,7 +977,7 @@ function pauseNotifications(minutes) {
 }
 
 // ---------- IPC ----------
-ipcMain.on("set-mode", (_e, mode, size) => placeWidget(mode, size));
+ipcMain.on("set-mode", (_e, mode, size, busy) => { placeWidget(mode, size, busy); if (mode !== "pill" && mode !== "notify") warmChat(); });
 ipcMain.on("focus", () => focusWidget());
 ipcMain.on("hide-widget", () => { saveConfig({ mainHidden: true }); widget.hide(); });
 ipcMain.on("toggle-panel", (_e, name) => togglePanel(name));
@@ -794,7 +1012,7 @@ ipcMain.on("write-clipboard", (_e, text) => clipboard.writeText(text));
 ipcMain.handle("get-config", () => {
   const cfg = loadConfig();
   const mode = activeMode();
-  return { shortcuts: mode.shortcuts, mode: { id: mode.id, name: mode.name }, memoryEnabled: cfg.memoryEnabled, pill: cfg.pill, widgetStatus, panels: panelList(), aiName: aiName() };
+  return { soundOn: notifyCfg().sound !== false, shortcuts: mode.shortcuts, mode: { id: mode.id, name: mode.name }, memoryEnabled: cfg.memoryEnabled, pill: cfg.pill, widgetStatus, panels: panelList(), aiName: aiName(), spotify: spotify?.state };
 });
 
 // Folder button: every widget in a menu, plus open/hide all.
@@ -803,23 +1021,45 @@ ipcMain.on("widgets-menu", () => {
   Menu.buildFromTemplate([
     ...list.map((p) => ({ label: p.label, type: "checkbox", checked: p.visible, click: () => togglePanel(p.name) })),
     { type: "separator" },
-    { label: "Open all", click: () => list.forEach((p) => showPanel(p.name)) },
+    { label: "Pin to bar", submenu: list.map((p) => ({ label: p.label, type: "checkbox", checked: p.pinned, click: () => setPinned(p.name, !p.pinned) })) },
+    { type: "separator" },
+    { label: "Open all", click: () => showOverview(list.map((p) => p.name)) },
     { label: "Hide all", click: () => list.forEach((p) => hidePanel(p.name)) },
     { type: "separator" },
     { label: "Manage widgets…", click: () => openSettings("widgets") },
   ]).popup({ window: widget });
 });
-// Open-all button: shows every widget, or hides them all if any are open. The chat bar stays as it is.
+// Open-all button: fills in any closed widgets, or hides them when all are open. The chat bar stays as it is.
+ipcMain.on("pin-widget", (_e, name, on) => setPinned(name, !!on));
 ipcMain.on("toggle-all-panels", () => {
   const list = panelList();
-  if (list.some((p) => p.visible)) list.forEach((p) => hidePanel(p.name));
-  else list.forEach((p) => showPanel(p.name));
+  if (list.length && list.every((p) => p.visible)) list.forEach((p) => hidePanel(p.name));
+  else showOverview(list.map((p) => p.name));
 });
 ipcMain.handle("set-pill", (_e, pill) => {
   saveConfig({ pill: { ...DEFAULT_PILL, ...pill } });
   broadcast("pill-changed", loadConfig().pill);
+  syncSpotify();
+  buildTray();
   return true;
 });
+// ---------- Spotify (lib/spotify.js): on the pill and in the bar only while switched on ----------
+function syncSpotify() {
+  if (!loadConfig().pill.spotify) return spotify.stop();
+  spotify.start();
+  if (!spotify.connected) spotify.login(); // switched on but never connected: open the Spotify login
+}
+function setSpotifyOn(on) {
+  saveConfig({ pill: { ...loadConfig().pill, spotify: on } });
+  broadcast("pill-changed", loadConfig().pill);
+  syncSpotify();
+  buildTray();
+}
+ipcMain.handle("spotify-cmd", (_e, c) => spotify.command(c || {}));
+ipcMain.handle("spotify-login", () => spotify.login());
+ipcMain.handle("spotify-logout", () => { spotify.logout(); });
+ipcMain.handle("spotify-status", () => spotify.state);
+ipcMain.on("spotify-open", (_e, which, i) => spotify.open(which, Number(i) || 0));
 // Shortcut buttons belong to a mode (the active one unless another is named).
 ipcMain.handle("set-shortcuts", (_e, shortcuts, modeId) => {
   const id = modeId || activeMode().id;
@@ -911,8 +1151,13 @@ ipcMain.handle("pick-icon", async () => {
   return t;
 });
 ipcMain.handle("set-theme", (_e, theme) => {
-  if (!hasPremium("colors")) { delete theme.accent; delete theme.background; } // the opacity slider is always free
-  const t = { ...DEFAULT_THEME, ...loadConfig().theme, ...theme };
+  const patch = { ...theme };
+  if (!hasPremium("colors")) { delete patch.accent; delete patch.background; } // the opacity slider is always free
+  if (!hasPremium("liquidGlass")) { delete patch.material; delete patch.tint; }
+  if (patch.material && !["classic", "glass", "starry"].includes(patch.material)) delete patch.material;
+  if (patch.tint && !["dark", "light"].includes(patch.tint)) delete patch.tint;
+  if (patch.corners !== undefined) patch.corners = [0, 1, 2, 3, 4].includes(Number(patch.corners)) ? Number(patch.corners) : DEFAULT_THEME.corners;
+  const t = { ...DEFAULT_THEME, ...loadConfig().theme, ...patch };
   saveConfig({ theme: t });
   broadcast("theme", t);
   return t;
@@ -921,25 +1166,30 @@ ipcMain.handle("get-settings", () => {
   const cfg = loadConfig();
   return {
     theme: cfg.theme, pill: cfg.pill, shortcuts: getShortcuts(), hotkeys: cfg.hotkeys, modes: getModes(), activeMode: activeMode().id,
-    memoryEnabled: cfg.memoryEnabled, autoScan: cfg.autoScan, notesSync: cfg.notesSync !== false, autoAllow: cfg.autoAllow, chatSpeed: cfg.chatSpeed || "balanced", replyLength: cfg.replyLength || "short", focusChecks: { ...FOCUS_DEFAULTS, ...cfg.focusChecks }, auth: authStatus(),
+    memoryEnabled: cfg.memoryEnabled, autoScan: cfg.autoScan, notesSync: cfg.notesSync !== false, autoAllow: cfg.autoAllow, chatSpeed: cfg.chatSpeed || "balanced", replyLength: cfg.replyLength || "short", replyTone: cfg.replyTone || "", replyStyle: cfg.replyStyle || "", chatModel: cfg.chatModel || "", focusChecks: { ...FOCUS_DEFAULTS, ...cfg.focusChecks }, auth: authStatus(),
     openAtLogin: getOpenAtLogin(), notify: notifyCfg(),
     premium: { launched: premium.LAUNCHED, locked: Object.keys(premium.FEATURES).filter((f) => !hasPremium(f)) },
-    panels: panelList(), building, version: app.getVersion(),
+    panels: panelList(), building, version: app.getVersion(), apps: appsCfg(),
   };
 });
 // Simple on/off and list settings.
 ipcMain.handle("set-setting", (_e, key, value) => {
   if (key === "memoryEnabled" || key === "autoScan" || key === "notesSync") saveConfig({ [key]: !!value });
-  else if (key === "autoAllow" && Array.isArray(value)) { saveConfig({ autoAllow: value.map(String) }); chat.warm(); }
-  else if (key === "chatSpeed" && CHAT_SPEEDS[value]) { saveConfig({ chatSpeed: value }); chat.warm(); }
+  else if (key === "autoAllow" && Array.isArray(value)) { saveConfig({ autoAllow: value.map(String) }); rewarmChat(); }
+  else if (key === "chatSpeed" && CHAT_SPEEDS[value]) { saveConfig({ chatSpeed: value }); rewarmChat(); }
   else if (key === "focusChecks" && value && typeof value === "object") saveConfig({ focusChecks: { ...FOCUS_DEFAULTS, ...loadConfig().focusChecks,
     ...(typeof value.enabled === "boolean" ? { enabled: value.enabled } : {}), ...([2, 3, 5, 10].includes(value.everyMin) ? { everyMin: value.everyMin } : {}) } });
-  else if (key === "replyLength" && value in REPLY_LENGTH) { saveConfig({ replyLength: value }); writeInstructions(); chat.warm(); }
+  else if (key === "replyTone" && (value === "" || value in REPLY_TONE)) { saveConfig({ replyTone: value }); writeInstructions(); rewarmChat(); }
+  else if (key === "replyStyle" && typeof value === "string") { saveConfig({ replyStyle: value.slice(0, 600) }); writeInstructions(); rewarmChat(); }
+  else if (key === "chatModel" && typeof value === "string" && /^[\w.\-\[\]]{0,60}$/.test(value.trim())) { saveConfig({ chatModel: value.trim() }); rewarmChat(); }
+  else if (key === "replyLength" && value in REPLY_LENGTH) { saveConfig({ replyLength: value }); writeInstructions(); rewarmChat(); }
   else if (key === "openAtLogin") setOpenAtLogin(!!value);
+  else if (key === "appsOn" && Array.isArray(value)) { saveConfig({ apps: { ...appsCfg(), on: value.map(String).filter((n) => appsCfg().known.includes(n)) } }); writeInstructions(); rewarmChat(); }
   else return false;
   buildTray();
   return true;
 });
+ipcMain.handle("refresh-apps", () => refreshApps());
 ipcMain.handle("set-hotkey", (_e, which, accel) => {
   if (!DEFAULT_HOTKEYS[which]) return { ok: false, error: "Unknown shortcut." };
   const next = { ...loadConfig().hotkeys, [which]: accel || DEFAULT_HOTKEYS[which] };
@@ -1040,7 +1290,21 @@ function panelList() {
     customized: isCustomized(name), canUndo: isCustomized(name) && widgets.canUndo(name),
     active: (name === "listen" && !!listener?.listening) || (name === "talk" && !!talker?.active) }));
   for (const m of widgets.list().filter((w) => !PANELS[w.id])) list.push({ name: m.id, label: m.name, description: m.description, builtin: false, canUndo: widgets.canUndo(m.id), updated: m.updated });
-  return list.map((p) => ({ ...p, enabled: cfg.panelEnabled[p.name] !== false, visible: isShowing(p.name) }));
+  const pins = effectivePins(list.map((p) => p.name), cfg);
+  return list.map((p) => ({ ...p, enabled: cfg.panelEnabled[p.name] !== false, visible: isShowing(p.name), pinned: pins.includes(p.name) }));
+}
+// Which widgets sit on the hotbar. Until you pin or unpin something, it's the first few (the rest are in the folder).
+const DEFAULT_PINNED = 3;
+function effectivePins(names, cfg = loadConfig()) {
+  if (Array.isArray(cfg.pinnedWidgets)) return names.filter((n) => cfg.pinnedWidgets.includes(n));
+  return names.length > DEFAULT_PINNED + 1 ? names.slice(0, DEFAULT_PINNED) : names;
+}
+function setPinned(name, on) {
+  const names = panelList().map((p) => p.name);
+  const cur = effectivePins(names);
+  const next = on ? [...cur.filter((n) => n !== name), name] : cur.filter((n) => n !== name);
+  saveConfig({ pinnedWidgets: names.filter((n) => next.includes(n)) });
+  notifyPanels();
 }
 ipcMain.handle("panel-enabled", (_e, name, on) => {
   saveConfig({ panelEnabled: { ...loadConfig().panelEnabled, [name]: !!on } });
@@ -1050,7 +1314,7 @@ ipcMain.handle("panel-enabled", (_e, name, on) => {
 ipcMain.handle("panel-show", (_e, name) => { showPanel(name); return panelList(); });
 
 // ---------- sign-in: Claude subscription or Anthropic API key ----------
-// The API key is stored encrypted with Windows' own protection (safeStorage) and only ever handed to the CLI.
+// The API key is stored encrypted with Electron safeStorage and only ever handed to the CLI.
 function loadAuth() {
   const cfg = loadConfig();
   let apiKey = null;
@@ -1112,7 +1376,7 @@ ipcMain.handle("auth-set", (_e, { mode, apiKey }) => {
   if (mode === "apiKey" && apiKey) {
     const key = String(apiKey).trim();
     if (!/^sk-ant-[\w-]{20,}$/.test(key)) return { ok: false, error: "That doesn't look like an Anthropic API key. It should start with sk-ant-." };
-    if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: "Windows can't store the key securely on this account." };
+    if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: "This computer can't store the key securely right now." };
     patch.apiKeyEnc = safeStorage.encryptString(key).toString("base64");
     patch.apiKeyHint = `sk-ant-…${key.slice(-4)}`;
   }
@@ -1120,7 +1384,6 @@ ipcMain.handle("auth-set", (_e, { mode, apiKey }) => {
   saveConfig(patch);
   loadAuth();
   chat.kill();
-  chat.warm();
   return { ok: true, status: authStatus() };
 });
 // A tiny real request, to confirm Claude answers with the chosen sign-in.
@@ -1193,6 +1456,8 @@ ipcMain.on("open-welcome", (_e, step) => openWelcome(step));
 // Settings > General > Restart: start a fresh copy, then quit this one normally (windows close, so anything
 // half-typed in Notes is saved first).
 ipcMain.on("restart-app", () => { app.relaunch(); app.quit(); });
+// Settings > General > Shut down: closes Cloak completely (every window, Claude, the helpers) until you open it again.
+ipcMain.on("quit-app", () => app.quit());
 ipcMain.handle("welcome-done", (_e, { profile, mode }) => {
   saveConfig({ onboarded: true, profile: profile || {} });
   if (mode) setActiveMode(mode);
@@ -1247,7 +1512,6 @@ ipcMain.handle("widget-restore", (_e, id) => {
   const wasVisible = !!panels[id]?.isVisible();
   destroyPanel(id);
   widgets.remove(id);
-  createPanel(id);
   if (wasVisible) showPanel(id);
   return panelList();
 });
@@ -1374,6 +1638,7 @@ ipcMain.on("widget-open-chat", (e, prompt) => {
 
 ipcMain.handle("reset", () => {
   chat.reset();
+  usageTotal = 0;
   fs.rmSync(chatHistoryPath(), { force: true });
   pendingApprovals = new Map();
   declinedNote = "";
@@ -1384,6 +1649,7 @@ ipcMain.handle("stop", () => { chat.stop(); return true; });
 ipcMain.handle("chat-history", () => loadHistory().messages);
 
 ipcMain.handle("ask", async (_e, { text, image }) => {
+  chatUsedAt = Date.now();
   let prompt = text || "What's on my screen?";
   if (image) {
     const name = `shot-${Date.now()}.png`;
@@ -1406,10 +1672,11 @@ ipcMain.handle("approve", async (_e, { ids, always = [] }) => {
   if (!chosen.length) return { ok: false, error: "Those actions are no longer pending. Ask again." };
   const remember = chosen.filter((a) => always.includes(a.id) && a.alwaysRule).map((a) => a.alwaysRule);
   if (remember.length) saveConfig({ autoAllow: [...new Set([...loadConfig().autoAllow, ...remember])] });
+  for (const a of chosen) if (a.mcp) gate.allowOnce(a.mcp.name, a.mcp.input); // exactly that app action, once
   const list = chosen.map((a) => `- ${a.title}: ${a.detail}`).join("\n");
   return chatTurn(
     `[Widget: the user approved these blocked actions, and permissions now allow them:\n${list}\nRetry them now and carry on with the task.]`,
-    { extraAllowed: chosen.map((a) => a.rule) },
+    { extraAllowed: chosen.map((a) => a.rule).filter(Boolean) },
   );
 });
 ipcMain.handle("decline", (_e, { ids }) => {
@@ -1427,10 +1694,14 @@ ipcMain.handle("scan-tasks", (_e, sources) => scanTasks(sources));
 // Listening happens while the Listen widget was started (Start in the panel) and/or while Listen mode is on.
 // Only Listen mode pops the answers up as notifications; the widget keeps them in its Responses list.
 function syncListenToMode() {
-  if (!listener || !panels.listen) return;
-  const wc = panels.listen.webContents;
-  const toPanel = (ch, data) => (wc.isLoading() ? wc.once("did-finish-load", () => wc.send(ch, data)) : wc.send(ch, data));
+  if (!listener) return;
   listener.mode = activeMode().id === "listen";
+  if ((listener.mode || listener.manual) && !usable(panels.listen)) panelWindow("listen"); // loaded only while it's needed
+  const toPanel = (ch, data) => {
+    const wc = panels.listen?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    if (wc.isLoading()) wc.once("did-finish-load", () => wc.send(ch, data)); else wc.send(ch, data);
+  };
   const talking = !!talker?.active;
   if ((listener.mode || listener.manual) && !listener.installed()) { listener.manual = false; showPanel("listen", true); }
   else if ((listener.mode || listener.manual) && hasPremium("listen")) {
@@ -1443,11 +1714,15 @@ function syncListenToMode() {
 // Talk runs while the Talk widget was started and/or Talk mode is on. It shares Listen's speech engine (your voice
 // to text) and adds the voice (text to speech).
 function syncTalk() {
-  if (!talker || !panels.talk) return;
-  const wc = panels.talk.webContents;
-  const toPanel = (ch, data) => (wc.isLoading() ? wc.once("did-finish-load", () => wc.send(ch, data)) : wc.send(ch, data));
+  if (!talker) return;
   talker.mode = activeMode().id === "talk";
   const want = talker.active && hasPremium("talk");
+  if (want && !usable(panels.talk)) panelWindow("talk"); // loaded only while it's needed
+  const toPanel = (ch, data) => {
+    const wc = panels.talk?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    if (wc.isLoading()) wc.once("did-finish-load", () => wc.send(ch, data)); else wc.send(ch, data);
+  };
   if (want && !talker.installed()) { talker.manual = false; showPanel("talk", true); toPanel("talk-state", talker.state()); return; } // "Set up Talk"
   if (want) {
     if (!listener.engine) listener.startEngine();
@@ -1467,7 +1742,8 @@ const TALK_SYSTEM = `You are Claude, talking with the user out loud through Cloa
 - Talk like a person in a conversation: warm, natural and brief. One to three short sentences, unless they ask for more.
 - No markdown, lists, headings, tables, code, links or emoji. Say numbers, symbols and abbreviations the way you'd say them out loud.
 - For steps, say them in a sentence ("First..., then...").
-- If you're not sure what they meant, ask a short question back.`;
+- If you're not sure what they meant, ask a short question back.
+- For a question about saved memory, use the memory-first lookup in context. If it lacks the answer, search for public facts if needed, or say a missing personal detail isn't saved.`;
 const talkDir = () => path.join(workDir(), "talk");
 function makeTalkChat() {
   fs.mkdirSync(talkDir(), { recursive: true });
@@ -1475,7 +1751,8 @@ function makeTalkChat() {
   fs.writeFileSync(promptFile, TALK_SYSTEM);
   fs.writeFileSync(path.join(talkDir(), "AGENTS.md"), TALK_SYSTEM.replace("You are Claude", "You are ChatGPT"));
   if (provider() === "chatgpt") return new codex.CodexChat(() => ({ cwd: talkDir(), effort: "low", addDirs: [], alwaysWrite: false }));
-  return new ChatSession(() => ({ cwd: talkDir(), tools: "", allowedTools: [], addDirs: [], systemPromptFile: promptFile, model: "haiku", effort: "low", mode: "talk", auth: authSignature() }));
+  return new ChatSession(() => ({ cwd: talkDir(), tools: "Read,WebSearch", allowedTools: ["Read", "WebSearch"],
+    addDirs: hasPremium("memory") ? [memories.filesDir] : [], systemPromptFile: promptFile, model: "haiku", effort: "low", mode: "talk", auth: authSignature() }));
 }
 function makeTalker() {
   return new Talker({
@@ -1488,9 +1765,31 @@ function makeTalker() {
       const remembered = hasPremium("memory") ? memories.context().slice(0, 1500) : "";
       return `Now: ${todayLine()}, ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.${remembered ? ` What the user asked you to remember:\n${remembered}` : ""}`;
     },
+    recall: async (question) => hasPremium("memory") ? (await recall(question, memories, runAI, { cwd: workDir() }))?.context || "" : "",
     aiError: (t) => aiError(t),
     config: () => loadConfig(),
   });
+}
+// Listen's answers: one warm Haiku session (no start-up wait per question) whose system prompt holds the rules
+// and the user's memory, including saved files' notes. It restarts by itself when memory changes.
+let listenChat = null;
+function makeListenChat() {
+  const dir = path.join(userData(), "listen-chat");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "system-prompt.txt");
+  let last = "";
+  const chat = new ChatSession(() => {
+    const remembered = hasPremium("memory") ? memories.context({ notes: true }) : "";
+    const text = ANSWER_RULES + (remembered ? `
+
+What the user saved to memory (facts, and their saved files' contents):
+${remembered}` : "");
+    // Memory changed: a fresh conversation, since a resumed one keeps the old system prompt.
+    if (text !== last) { fs.writeFileSync(file, text); last = text; chat.sessionId = null; }
+    return { cwd: dir, tools: "WebSearch", allowedTools: ["WebSearch"], addDirs: [], systemPromptFile: file, model: "haiku", effort: "low",
+      memory: text.length + ":" + text.slice(-200), auth: authSignature() };
+  });
+  return chat;
 }
 // What's been playing on the computer lately, for the chat's context while Listen is on.
 const listenContext = (minutes) => (listener?.listening ? listener.recent(minutes, 3000) : "");
@@ -1499,11 +1798,13 @@ function makeListener() {
     emit: (ch, data) => { panels.listen?.webContents.send(ch, data); if (ch === "listen-state") notifyPanels(); },
     // readFiles: Claude may open the user's saved memory files for an answer.
     runAI: ({ readFiles, ...opts }) => runAI({ cwd: workDir(), tools: "", persist: false,
-      ...(provider() === "claude" ? { model: (CHAT_SPEEDS[loadConfig().chatSpeed] || CHAT_SPEEDS.balanced).model } : {}),
-      ...(readFiles && provider() === "claude" && memories.files.some((f) => f.status === "ready") ? { tools: "Read", allowedTools: ["Read"], addDirs: [memories.filesDir] } : {}),
+      ...(provider() === "claude" ? { model: (CHAT_SPEEDS[loadConfig().chatSpeed] || CHAT_SPEEDS.balanced).model,
+        tools: "Read,WebSearch", allowedTools: ["Read", "WebSearch"], addDirs: hasPremium("memory") ? [memories.filesDir] : [] } : {}),
       ...opts }),
     aiError: (t) => aiError(t),
-    memories: () => (hasPremium("memory") ? memories.context() : ""),
+    memories: () => (hasPremium("memory") ? memories.context({ notes: true }) : ""),
+    answerChat: () => (provider() === "claude" ? (listenChat ||= makeListenChat()) : null),
+    recall: async (question) => hasPremium("memory") ? (await recall(question, memories, runAI, { cwd: workDir() }))?.context || "" : "",
     today: () => todayLine(),
     addTasks: (items) => {
       const added = tasks.add(items, "claude");
@@ -1601,14 +1902,18 @@ function addMemoryFiles(paths) {
   return { files: memories.files, errors };
 }
 // The AI reads the file once and writes what it's about plus the key facts; that summary goes with every message.
+// It also keeps condensed notes of the whole file, which Listen answers from (a summary loses a study guide's details).
 const FILE_SUMMARY_SCHEMA = {
   type: "object",
-  properties: { summary: { type: "string", description: "What the file is, then its key facts, dates, names and numbers. Up to about 900 characters." } },
-  required: ["summary"], additionalProperties: false,
+  properties: {
+    summary: { type: "string", description: "What the file is, then its key facts, dates, names and numbers. Up to about 900 characters." },
+    notes: { type: "string", description: "The file's actual content in plain text, condensed but complete enough to answer questions from: every definition, argument, author, reading, date, number, formula and example. Keep the file's own wording for key terms and answers. Up to about 20,000 characters." },
+  },
+  required: ["summary", "notes"], additionalProperties: false,
 };
 async function summarizeMemoryFile(f) {
   memories.setFile(f.id, { status: "reading", error: undefined });
-  const ask = `The user saved this file so you'll remember it: "${f.name}". Write a compact summary that will be given to you in future conversations instead of the whole file: what it is (one line), then its key facts, dates, deadlines, names, numbers and anything the user would likely ask about. Up to about 900 characters.`;
+  const ask = `The user saved this file so you'll remember it: "${f.name}". Write a compact summary that will be given to you in future conversations instead of the whole file: what it is (one line), then its key facts, dates, deadlines, names, numbers and anything the user would likely ask about. Up to about 900 characters. Also write notes: the file's content condensed into plain text, keeping every fact you could be asked about.`;
   let res;
   if (provider() === "claude") {
     res = await runAI({ cwd: workDir(), prompt: `${ask}
@@ -1631,10 +1936,11 @@ ${text}
   }
   if (!memories.files.some((x) => x.id === f.id)) return; // removed meanwhile
   const err = res.error || (res.json?.is_error ? res.json.result : "");
-  let summary = res.json?.structured_output?.summary;
-  if (!err && !summary) { try { summary = JSON.parse(res.json.result).summary; } catch { summary = res.json?.result; } }
+  let out = res.json?.structured_output;
+  if (!err && !out?.summary) { try { out = JSON.parse(res.json.result); } catch { out = { summary: res.json?.result }; } }
+  const summary = out?.summary;
   if (err || !summary) memories.setFile(f.id, { status: "error", error: aiError(err || "No summary came back.") });
-  else memories.setFile(f.id, { status: "ready", summary: String(summary).trim().slice(0, 1500) });
+  else memories.setFile(f.id, { status: "ready", summary: String(summary).trim().slice(0, 1500), notes: String(out.notes || "").trim().slice(0, 60000) });
 }
 ipcMain.handle("tasks-list", () => tasks.list());
 ipcMain.handle("tasks-add", (_e, item) => tasks.add([item], "me"));
@@ -1703,6 +2009,7 @@ function buildTray() {
     { label: "Talk", click: () => togglePanel("talk") },
     { label: "Mode", submenu: modeMenuItems() },
     { label: `Listen mode    ${prettyKey(cfg.hotkeys.listen)}`, type: "checkbox", checked: activeMode().id === "listen", click: toggleListenMode },
+    { label: "Spotify on the top widget", type: "checkbox", checked: !!cfg.pill.spotify, click: (i) => setSpotifyOn(i.checked) },
     { label: "Settings", click: () => openSettings() },
     { label: "Setup guide", click: () => openWelcome() },
     { type: "separator" },
@@ -1745,7 +2052,7 @@ app.whenReady().then(() => {
   tasks = new TaskStore(path.join(userData(), "tasks.json"), (list) => broadcast("tasks-changed", list));
   focus = makeFocusChecker();
   memories = new MemoryStore(path.join(userData(), "memories.json"), (list, files) => { broadcast("memories-changed", list); broadcast("memory-files-changed", files); });
-  for (const f of memories.files) if (f.status === "pending") summarizeMemoryFile(f);
+  for (const f of memories.files) if (f.status === "pending" || (f.status === "ready" && (f.notes === undefined || f.notes.length === 30000))) summarizeMemoryFile(f); // 30000: cut off by the first version's limit
   listener = makeListener();
   talker = makeTalker();
   listener.auto = loadConfig().listenAuto !== false;
@@ -1766,7 +2073,7 @@ app.whenReady().then(() => {
   chat = makeChat();
   const saved = loadHistory();
   if ((saved.provider || "claude") === provider()) chat.sessionId = saved.sessionId; // continue the last conversation
-  chat.warm(); // start Claude now so the first message is quick
+  // (Claude itself starts when the chat bar opens, not here: see warmChat.)
   notesScannedText = readNotes().trim(); // only rescan notes after they change
   setInterval(autoScan, AUTO_SCAN_EVERY_MS);
   notifyState = new NotifyState(path.join(userData(), "notify-state.json"));
@@ -1774,6 +2081,14 @@ app.whenReady().then(() => {
   setInterval(checkTaskNotifications, 30_000);
   // A paused tray label goes stale when the pause ends; refresh it now and then.
   setInterval(() => { if (notifyCfg().pausedUntil && notifyCfg().pausedUntil < Date.now()) pauseNotifications(0); }, 60_000);
+
+  spotify = new Spotify({
+    dir: userData(),
+    onState: (s) => broadcast("spotify", s),
+    onMessage: (text) => pushNotification({ kind: "widget", title: "Spotify", body: text, test: true }), // test: shows even if widget alerts are off
+  });
+  if (loadConfig().pill.spotify) spotify.start();
+  gate.start().then(() => { rewarmChat(); if (appsOn().length) refreshApps(); });
 
   widget = makeWindow("index.html", WIDGET.pill);
   placeWidget("pill");
@@ -1784,12 +2099,12 @@ app.whenReady().then(() => {
   widgets = new WidgetStore(path.join(userData(), "widgets"));
   seedDefaultWidgets();
   setupWidgetSession();
-  createPanel("tasks");
-  createPanel("notes");
-  createPanel("listen");
-  createPanel("talk");
+  // Panels load the first time they're opened (see "memory" above). Only the ones with work to do while hidden
+  // start now: Listen/Talk if their mode is on, and widgets that notify, show on the pill or run focus sessions.
   syncListenToMode(); // Listen mode was on when Cloak closed: keep listening
-  for (const m of widgets.list()) if (!PANELS[m.id]) createPanel(m.id); // Claude's Tasks/Notes were created just above
+  for (const m of widgets.list()) if (!PANELS[m.id] && keepLoaded(m.id)) createPanel(m.id);
+  setInterval(unloadIdlePanels, 30_000);
+  setInterval(restIdleChat, 60_000);
   powerMonitor.on("resume", () => setTimeout(recoverWindows, 1500));
   powerMonitor.on("unlock-screen", () => setTimeout(recoverWindows, 500));
   app.on("child-process-gone", (_e, d) => { if (d.type === "GPU") setTimeout(recoverWindows, 1500); });
@@ -1805,9 +2120,9 @@ app.whenReady().then(() => {
   buildTray();
 });
 
-app.on("will-quit", () => { globalShortcut.unregisterAll(); memory?.stop(); chat?.kill(); listener?.stop(); talker?.stop(); });
+app.on("will-quit", () => { globalShortcut.unregisterAll(); spotify?.stop(); gate.stop(); memory?.stop(); chat?.kill(); listener?.stop(); talker?.stop(); });
 // Also clean up when Cloak exits without a normal quit (app.exit, a crash handler, etc.); the screen-memory
 // helper would otherwise keep the process from closing.
 process.on("exit", () => { try { memory?.stop(); chat?.kill(); } catch {} });
-module.exports = { toggleAll, checkTaskNotifications, listen: () => listener, focus: () => focus, talk: () => talker }; // for test scripts
+module.exports = { toggleAll, checkTaskNotifications, listen: () => listener, focus: () => focus, talk: () => talker, chatOptions }; // for test scripts
 app.on("window-all-closed", (e) => e.preventDefault());

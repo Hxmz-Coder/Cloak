@@ -41,7 +41,7 @@
   /* appearance */
   .swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .sw { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; box-shadow: inset 0 0 0 2px rgba(0,0,0,.25); }
-  .sw.on { border-color: #fff; }
+  .sw.on { border-color: var(--text); }
   .custom-color { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
   input[type=color] { width: 34px; height: 30px; border: 1px solid var(--border); border-radius: 8px; background: none; padding: 2px; cursor: pointer; }
   input[type=range] { flex: 1; accent-color: var(--accent); }
@@ -53,7 +53,7 @@
   .preview .chip { height: 28px; display: inline-flex; align-items: center; gap: 7px; padding: 0 11px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); font-size: 12px; }
   .preview .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
-  .styles { display: flex; gap: 10px; }
+  .styles { display: flex; flex-wrap: wrap; gap: 10px; }
   .styles button { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 18px 10px; border-radius: 12px;
     background: var(--panel); border: 1px solid var(--border); cursor: pointer; color: var(--muted); font-size: 12.5px; min-width: 130px; }
   .styles button.on { border-color: var(--accent); color: var(--text); background: rgba(var(--accent-rgb), .08); }
@@ -77,6 +77,8 @@
   .logo-demo[data-icon="classic"] .logo { border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); font-weight: 700; font-size: 13px; color: var(--on-accent); }
   .logo-demo[data-icon="classic"] .logo::before, .logo-demo[data-icon="custom"] .logo::before { content: none; }
   .logo-demo[data-icon="custom"] .logo { border-radius: 50%; background: var(--icon-image, var(--panel-hi)) center / cover no-repeat; }
+  .logo-demo[data-icon="ring"] .logo { border-radius: 50%; background: var(--ring-color, var(--accent)); }
+  .logo-demo[data-icon="ring"] .logo::before { inset: 4px; background: var(--ring-mark, #fff); }
   .logo-demo:not([data-icon]) .logo { border-radius: 0; background: none; }
   .logo-demo:not([data-icon]) .logo::before { content: ""; }
   .mem-text { outline: 0; border-radius: 6px; padding: 1px 4px; margin-left: -4px; cursor: text; user-select: text; }
@@ -130,6 +132,7 @@
       <button data-s="shortcuts">Shortcut buttons</button>
       <button data-s="widgets">Widgets</button>
       <button data-s="claude">Claude &amp; privacy</button>
+      <button data-s="apps">Connected apps</button>
       <button data-s="keys">Keyboard</button>
       <button data-s="general">General</button>
     </nav>
@@ -138,12 +141,20 @@
       <section id="s-appearance">
         <h2>Appearance</h2>
         <p class="lead">Changes apply to every widget right away.</p>
-        <h3 data-premium="colors">Accent color</h3>
-        <div class="swatches" id="swatches"></div>
-        <h3 data-premium="colors">Background color</h3>
-        <div class="swatches" id="bgSwatches"></div>
-        <h3>Background opacity</h3>
-        <div class="row"><input type="range" id="opacity" min="50" max="100" step="1" /><span id="opacityVal" class="muted" style="width:44px;text-align:right"></span></div>
+        <h3 data-premium="liquidGlass">Material</h3>
+        <div class="seg" id="materialPick"><button data-v="classic">Classic</button><button data-v="glass">Liquid Glass</button><button data-v="starry">Starry Night</button></div>
+        <p class="hint" style="margin:6px 0 0">Liquid Glass has blue light and movement; Starry Night adds a slowly turning illustrated sky and shooting stars.</p>
+        <div id="glassTint" style="display:none"><h3>Glass tint</h3><div class="seg" id="tintPick"><button data-v="dark">Dark blue</button><button data-v="light">Frosted</button></div></div>
+        <h3>Corner shape</h3>
+        <div class="row"><div class="grow"><div class="t">Corners</div><div class="d">Choose sharper or rounder edges for widgets and the top pill.</div></div><input type="range" id="corners" min="0" max="4" step="1" /><span id="cornersVal" class="muted" style="min-width:62px;text-align:right"></span></div>
+        <div id="classicColors">
+          <h3 data-premium="colors">Accent color</h3>
+          <div class="swatches" id="swatches"></div>
+          <h3 data-premium="colors">Background color</h3>
+          <div class="swatches" id="bgSwatches"></div>
+          <h3>Background opacity</h3>
+          <div class="row"><input type="range" id="opacity" min="50" max="100" step="1" /><span id="opacityVal" class="muted" style="width:44px;text-align:right"></span></div>
+        </div>
         <div class="preview">
           <div class="pp"><div class="logo">✳</div><b>Cloak</b></div>
           <div class="card">
@@ -155,6 +166,7 @@
         <div class="styles" id="iconPick">
           <button data-v="cloak"><span class="logo-demo"><span class="logo"></span></span>Cloak</button>
           <button data-v="classic"><span class="logo-demo" data-icon="classic"><span class="logo">✳</span></span>Classic</button>
+          <button data-v="ring"><span class="logo-demo" data-icon="ring"><span class="logo"></span></span>Color ring</button>
           <button data-v="custom"><span class="logo-demo" id="customDemo" data-icon="custom"><span class="logo"></span></span><span id="customLabel">Your picture</span></button>
         </div>
         <p class="hint" style="margin:6px 0 0">Shown on the top widget and in the chat bar. The Cloak icon takes your accent color.</p>
@@ -182,6 +194,9 @@
           <div id="pWidgets"></div>
         </div>
         <div class="row"><div class="grow"><div class="t">Show the active mode</div><div class="d">A small tag like "Homework" when you're not in General.</div></div><label class="switch"><input type="checkbox" id="pShowMode"><span></span></label></div>
+        <h3>Spotify</h3>
+        <div class="row"><div class="grow"><div class="t">What's playing</div><div class="d" id="spStatus">Album art and sound bars on the pill. Hover it for play/pause, skip and the progress bar.</div></div><label class="switch"><input type="checkbox" id="pSpotify"><span></span></label></div>
+        <div class="btns" id="spBtns" style="margin-top:6px"><button class="btn" id="spConnect">Connect Spotify</button><button class="btn ghost" id="spDisconnect">Disconnect Spotify</button></div>
         <h3>Position</h3>
         <div class="seg" id="pPos"><button data-v="left">Left</button><button data-v="center">Center</button><button data-v="right">Right</button></div>
       </section>
@@ -267,6 +282,7 @@
         </div>
         <h3>Your widgets</h3>
         <div id="wList"></div>
+        <div class="item" style="margin-top:14px"><div class="grow"><div class="t">Shopping watchlist <span class="tag">Planned for Cloak Pro</span></div><div class="d" style="white-space:normal">Save things you want to buy and follow price, availability, and stock changes. Not available yet.</div></div></div>
         <div class="btns" style="margin-top:6px"><button class="btn ghost" id="resetPos">Reset all widget positions</button></div>
       </section>
 
@@ -279,6 +295,12 @@
           <div class="seg" id="chatSpeed"><button data-v="fast">Fast</button><button data-v="balanced">Balanced</button><button data-v="smart">Smart</button></div></div>
         <div class="row"><div class="grow"><div class="t">Answer length</div><div class="d">Short keeps chat answers to a few lines, for quick help. For a long discussion, use Continue in Claude under any answer.</div></div>
           <div class="seg" id="replyLength"><button data-v="short">Short</button><button data-v="normal">Normal</button><button data-v="detailed">Detailed</button></div></div>
+        <div class="row"><div class="grow"><div class="t">How Claude talks</div><div class="d">Pick a tone, or leave it on Default. Answer length above still applies.</div></div>
+          <div class="seg" id="replyTone"><button data-v="">Default</button><button data-v="friendly">Friendly</button><button data-v="professional">Professional</button><button data-v="casual">Casual</button><button data-v="direct">Direct</button></div></div>
+        <div class="row"><div class="grow"><div class="t">Your own instructions</div><div class="d">In your own words, e.g. "Explain like I'm new to this" or "Always give me examples". Leave empty for none. If you ask for more detail here, it wins over Short.</div>
+          <textarea id="replyStyle" rows="3" maxlength="600" placeholder="How should Claude respond to you?" style="width:100%;margin-top:6px;box-sizing:border-box"></textarea></div></div>
+        <div class="row"><div class="grow"><div class="t">Model</div><div class="d">Leave empty to follow Chat speed. Or type a model, such as <b>opus</b>, <b>sonnet</b>, <b>haiku</b> or a full name like <b>claude-opus-5-5</b>. Claude chat only.</div></div>
+          <input type="text" id="chatModel" list="modelList" placeholder="Auto" maxlength="60" style="width:170px"><datalist id="modelList"><option value="haiku"><option value="sonnet"><option value="opus"><option value="claude-haiku-5-5"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-fable-5-1"></datalist></div>
         <div class="row"><div class="grow"><div class="t">On-task checks</div><div class="d">In Homework mode, or while a Pomodoro focus session runs, Cloak takes a screenshot every few minutes and asks Claude if you're on task, and nudges you if you're not. Each screenshot is deleted right after.</div></div><label class="switch"><input type="checkbox" id="focusOn"><span></span></label></div>
         <div class="row" id="focusEveryRow"><div class="grow"><div class="t">Check every</div></div>
           <div class="seg" id="focusEvery"><button data-v="2">2 min</button><button data-v="3">3 min</button><button data-v="5">5 min</button><button data-v="10">10 min</button></div></div>
@@ -288,6 +310,15 @@
         <h3>Actions Claude may take without asking</h3>
         <p class="hint" style="margin-top:0">Added when you tick "Always allow" on an approval card. Remove any to be asked again.</p>
         <div id="allowList" class="allowed"></div>
+      </section>
+
+      <!-- Connected apps -->
+      <section id="s-apps">
+        <h2>Connected apps</h2>
+        <p class="lead">Let the chat bar work in your apps: "summarize my latest emails", "what's due on Canvas this week", "make a doc with my notes". Claude reads on its own. Anything that sends, changes or deletes waits for your OK on a card.</p>
+        <div id="appList"><p class="hint">Checking your connectors...</p></div>
+        <p class="hint">These are the connectors on your claude.ai account, used through your Claude subscription. Add more on claude.ai under Settings &gt; Connectors. Canvas and 1000+ other apps come through Composio: connect them in Composio, or just ask in the chat and approve the sign-in it offers.</p>
+        <div class="btns"><button class="btn" id="appsRefresh">Check again</button><button class="btn ghost" id="appsAdd">Add connectors on claude.ai</button></div>
       </section>
 
       <!-- Keyboard -->
@@ -313,6 +344,7 @@
           <div class="btns" style="margin:0"><button class="btn" id="codexInstall">Install</button><button class="btn" id="codexLogin">Sign in</button><button class="btn ghost" id="codexCheck">Check</button></div></div>
         <div class="row"><div class="grow"><div class="t">Setup guide</div><div class="d">The welcome tour: what everything does, and connecting Claude.</div></div><button class="btn" id="rerunSetup">Open</button></div>
         <div class="row"><div class="grow"><div class="t">Restart Cloak</div><div class="d">Closes and reopens Cloak, for example after an update. Your tasks, notes, chat and widgets are kept.</div></div><button class="btn" id="restartApp">Restart</button></div>
+        <div class="row"><div class="grow"><div class="t">Shut down Cloak</div><div class="d">Closes Cloak completely and frees the memory it uses. Nothing is lost; open Cloak again from the Start menu whenever you want it back.</div></div><button class="btn" id="quitApp">Shut down</button></div>
         <h3>About</h3>
         <p class="hint"><b id="version">Cloak</b> runs Claude through the Claude Code CLI on this computer (with your Claude subscription or your own Anthropic API key), or ChatGPT through OpenAI's Codex CLI with your ChatGPT account.</p>
       </section>

@@ -26,7 +26,7 @@ function md(s) {
   }).join("").replace(/\n+(<pre>)/g, "$1").replace(/(<\/pre>)\n+/g, "$1");
 }
 const hasChat = () => log.children.length > 0;
-const THINKING = '<span class="thinking">thinking<span>.</span><span>.</span><span>.</span></span>';
+const THINKING = '<span class="thinking" role="status" aria-label="Thinking"><span></span><span></span><span></span></span>';
 
 // ---------- widget states: pill -> bar (hover) -> chat / edit ----------
 function setMode(m) {
@@ -48,9 +48,9 @@ function fit() {
   let size;
   if (mode === "pill") size = body.classList.contains("dot-style") ? 58 : Math.ceil($("pillInfo").getBoundingClientRect().width) + 64;
   else if (mode === "notify") size = $("island").offsetHeight + 16;
-  else if (mode === "bar") size = 44 + $("tiles").offsetHeight + (body.classList.contains("has-shot") ? 42 : 0) + 16;
-  const key = `${mode}:${size}`;
-  if (key !== lastSize) { lastSize = key; window.overlay.setMode(mode, size); }
+  else if (mode === "bar") size = 44 + $("spot").offsetHeight + $("tiles").offsetHeight + (body.classList.contains("has-shot") ? 42 : 0) + 16;
+  const key = `${mode}:${size}:${busy}`;
+  if (key !== lastSize) { lastSize = key; window.overlay.setMode(mode, size, busy); }
 }
 window.addEventListener("resize", () => requestAnimationFrame(fit));
 
@@ -138,7 +138,74 @@ window.overlay.onWidgetStatus(({ id, text }) => { widgetStatus[id] = text; updat
 // Settings: the sliders button. Right-click the small widget to switch modes (the menu also has Settings).
 $("settingsBtn").onclick = () => window.overlay.openSettings();
 $("shell").addEventListener("contextmenu", (e) => { if (mode === "pill") { e.preventDefault(); window.overlay.modesMenu(); } });
-window.overlay.onPillChanged((p) => { pillCfg = p; updateStatus(); sendSize(); });
+window.overlay.onPillChanged((p) => { pillCfg = p; updateStatus(); showSpotify(); sendSize(); });
+
+// ---------- Spotify (Settings > Top widget > Spotify) ----------
+// Pill: album art and sound bars. Bar: the player. Only while it's switched on and something is loaded in Spotify.
+let sp = { connected: false, idle: true };
+const spFmt = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const spPos = () => Math.min(sp.duration || 0, (sp.progress || 0) + (sp.playing ? Date.now() - sp.at : 0));
+function showSpotify() {
+  const on = !!pillCfg.spotify && sp.connected && !sp.idle;
+  const had = body.classList.contains("has-spot");
+  body.classList.toggle("has-spot", on);
+  body.classList.toggle("sp-playing", on && !!sp.playing);
+  if (on) {
+    $("spTitle").textContent = sp.title;
+    $("spTitle").classList.toggle("link", !!sp.album);
+    $("spTitle").title = sp.album ? `Open ${sp.album.name} in Spotify` : "";
+    // each artist is its own link (falls back to plain text if Spotify gave no links)
+    $("spArtist").innerHTML = sp.artists?.length
+      ? sp.artists.map((a, i) => `<a data-i="${i}" title="Open ${esc(a.name)} in Spotify">${esc(a.name)}</a>`).join(", ")
+      : esc(sp.artist);
+    if ($("spBig").getAttribute("src") !== sp.art) { $("spBig").src = sp.art; $("spArt").src = sp.art; }
+  }
+  if (had !== on) sendSize();
+}
+(function spTick() {
+  if (body.classList.contains("has-spot") && mode === "bar") {
+    const p = spPos(), d = sp.duration || 1;
+    $("spFill").style.width = `${(p / d) * 100}%`;
+    $("spCur").textContent = spFmt(p);
+    $("spLeft").textContent = "-" + spFmt(d - p);
+  }
+  requestAnimationFrame(spTick);
+})();
+// The bars take the album art's color, made bright like the iPhone does.
+$("spArt").addEventListener("load", (e) => {
+  let color = "#1ed760";
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 12;
+    const g = c.getContext("2d"); g.drawImage(e.target, 0, 0, 12, 12);
+    const px = g.getImageData(0, 0, 12, 12).data;
+    let r = 0, gr = 0, b = 0, n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const w = 1 + (Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2])) / 32; // colorful pixels count more
+      r += px[i] * w; gr += px[i + 1] * w; b += px[i + 2] * w; n += w;
+    }
+    [r, gr, b] = [r / n / 255, gr / n / 255, b / n / 255];
+    const mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), d = mx - mn;
+    if (d < 0.06) color = "#e8e8e8";
+    else {
+      const h = (mx === r ? ((gr - b) / d) % 6 : mx === gr ? (b - r) / d + 2 : (r - gr) / d + 4) * 60;
+      color = `hsl(${Math.round(h + 360) % 360} 75% 66%)`;
+    }
+  } catch {} // no CORS on the art: Spotify green
+  document.querySelectorAll(".sp-bars").forEach((el) => el.style.setProperty("--sp", color));
+});
+const spCmd = (name, extra) => window.overlay.spotifyCmd({ name, playing: sp.playing, ...extra });
+$("spTitle").onclick = () => { if (sp.album) window.overlay.spotifyOpen("album"); };
+$("spArtist").onclick = (e) => { const a = e.target.closest("a[data-i]"); if (a) window.overlay.spotifyOpen("artist", a.dataset.i); };
+$("spPrev").onclick = () => spCmd("prev");
+$("spNext").onclick = () => spCmd("next");
+$("spPlay").onclick = () => { spCmd("toggle"); sp = { ...sp, progress: spPos(), at: Date.now(), playing: !sp.playing }; showSpotify(); };
+$("spBar").onclick = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const ms = ((e.clientX - r.left) / r.width) * (sp.duration || 0);
+  spCmd("seek", { ms });
+  sp = { ...sp, progress: ms, at: Date.now() };
+};
+window.overlay.onSpotify((s) => { sp = s; showSpotify(); });
 window.overlay.onShortcutsChanged((list) => { shortcuts = list; renderTiles(); });
 
 // After you've been away, highlight "What did I just do?" in the bar for a while (the pill doesn't change).
@@ -162,30 +229,32 @@ const ICONS = {
   folder: '<svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg>',
   all: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
 };
-const MAX_DIRECT = 3; // more widgets than this: the rest go in the folder
 function renderWidgetButtons(panels) {
   const box = $("wbtns");
   box.innerHTML = "";
-  const direct = panels.length > MAX_DIRECT + 1 ? panels.slice(0, MAX_DIRECT) : panels;
+  const direct = panels.filter((p) => p.pinned);
+  const rest = panels.filter((p) => !p.pinned);
   for (const p of direct) {
     const b = document.createElement("button");
     b.className = `icon-btn wb${p.visible ? " on" : ""}${p.active ? " rec" : ""}`;
     b.title = p.label;
     b.innerHTML = ICONS[p.name] || `<span class="letter">${esc(p.label.trim().charAt(0).toUpperCase())}</span>`;
     b.onclick = () => window.overlay.togglePanel(p.name);
+    b.oncontextmenu = (e) => { e.preventDefault(); window.overlay.pinWidget(p.name, false); }; // right-click: unpin
+    b.title = `${p.label} (right-click to unpin)`;
     box.appendChild(b);
   }
-  if (direct.length < panels.length) {
+  if (rest.length) {
     const f = document.createElement("button");
-    f.className = `icon-btn wb${panels.slice(MAX_DIRECT).some((p) => p.visible) ? " on" : ""}`;
-    f.title = `${panels.length - direct.length} more widgets`;
+    f.className = `icon-btn wb${rest.some((p) => p.visible) ? " on" : ""}`;
+    f.title = `${rest.length} more widgets (pin them to the bar from here)`;
     f.innerHTML = ICONS.folder;
     f.onclick = () => window.overlay.widgetsMenu();
     box.appendChild(f);
   }
   const all = document.createElement("button");
   all.className = "icon-btn";
-  all.title = panels.some((p) => p.visible) ? "Hide all widgets" : "Open all widgets";
+  all.title = panels.length && panels.every((p) => p.visible) ? "Hide all widgets" : "Open all widgets";
   all.innerHTML = ICONS.all;
   all.onclick = () => window.overlay.toggleAllPanels();
   box.appendChild(all);
@@ -210,12 +279,19 @@ function setShot(b64) {
 function setBusy(b) {
   busy = b;
   body.classList.toggle("busy", b);
+  if (mode === "pill") sendSize();
   updateStatus();
 }
 
 // The reply being written right now: text streams in, and a line under it says what Claude is doing.
 let live = null; // { el, text }
+const fmtTok = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(n);
 window.overlay.onChatEvent((ev) => {
+  if (ev.type === "usage") {
+    const pct = Math.min(100, Math.round(ev.context / ev.window * 100));
+    $("usage").innerHTML = `${esc(ev.model.replace(/^claude-/, "").replace(/\[.*\]$/, ""))} · Context ${fmtTok(ev.context)} / ${fmtTok(ev.window)}<i><b style="width:${pct}%"></b></i>${pct}% · Used ${fmtTok(ev.total)}`;
+    return;
+  }
   if (!live) return;
   if (ev.type === "text") {
     live.text += ev.text;
@@ -271,6 +347,19 @@ function showReply(el, res) {
     t.className = "added";
     t.textContent = `Added ${res.tasksAdded.length} task${res.tasksAdded.length > 1 ? "s" : ""} to your list`;
     meta.appendChild(t);
+  }
+  if (res.tasksChanged?.length) {
+    const t = document.createElement("span");
+    t.className = "added";
+    t.textContent = res.tasksChanged.length === 1 ? res.tasksChanged[0] : `Changed ${res.tasksChanged.length} tasks`;
+    t.title = res.tasksChanged.join("\n");
+    meta.appendChild(t);
+  }
+  if (res.notesChanged) {
+    const n = document.createElement("span");
+    n.className = "added";
+    n.textContent = "Updated your notes";
+    meta.appendChild(n);
   }
   if (res.remembered?.length) {
     const r = document.createElement("span");
@@ -343,8 +432,7 @@ window.overlay.onRunPrompt((text) => { openAndFocus("chat"); submit(text); });
 window.overlay.onOpenChat(() => openAndFocus("chat"));
 
 // Claude or ChatGPT (Settings > General). Switching starts a new chat.
-function setAiName(name) { input.placeholder = `Ask ${name || "Claude"}, or tell it what to do…`; }
-window.overlay.onAiChanged((name) => { setAiName(name); log.innerHTML = ""; });
+window.overlay.onAiChanged(() => { log.innerHTML = ""; }); // the box always says "Ask Cloak", whichever AI is behind it
 
 // ---------- notifications ----------
 // Main sends them (deadlines, check-ins, answers, widget alerts...). One at a time: the pill grows into a card,
@@ -458,12 +546,39 @@ $("send").onclick = () => submit();
 $("shotBtn").onclick = async () => { const s = await capture(); if (s) setShot(s); openAndFocus(mode === "pill" ? "bar" : mode); };
 $("hideBtn").onclick = () => { setPinned(false); setMode("pill"); window.overlay.hideWidget(); };
 $("clearShot").onclick = () => setShot(null);
+// Ctrl+V with an image on the clipboard (a screenshot from Snipping Tool, Win+Shift+S, a browser...) attaches it.
+// Redrawn through a canvas so any format (bmp, jpg, webp) goes out as the PNG the chat expects.
+document.addEventListener("paste", (e) => {
+  if (mode === "edit" || busy) return;
+  const file = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"))?.getAsFile();
+  if (!file) return; // plain text pastes as usual
+  e.preventDefault();
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext("2d").drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    setShot(c.toDataURL("image/png").split(",")[1]);
+    openAndFocus(mode === "pill" ? "bar" : mode);
+  };
+  img.onerror = () => URL.revokeObjectURL(url);
+  img.src = url;
+});
 $("pinBtn").onclick = () => setPinned(!pinned);
+function showSound(on) {
+  $("soundBtn").classList.toggle("muted", !on);
+  $("soundBtn").title = on ? "Mute notification sounds" : "Notification sounds are muted (click to turn on)";
+}
+$("soundBtn").onclick = () => window.overlay.setNotify({ sound: $("soundBtn").classList.contains("muted") });
+window.overlay.onSoundChanged(showSound);
 // New chat: the + in the header, or the link above the conversation.
 async function newChat() {
   if (busy) return;
   await window.overlay.reset();
   log.innerHTML = "";
+  $("usage").textContent = "";
   setMode("bar");
   input.focus();
 }
@@ -574,11 +689,13 @@ $("edReset").onclick = async () => {
 (async () => {
   const cfg = await window.overlay.getConfig();
   shortcuts = cfg.shortcuts;
+  showSound(cfg.soundOn !== false);
   activeModeInfo = cfg.mode || activeModeInfo;
   $("modeName").textContent = activeModeInfo.name;
   pillCfg = cfg.pill;
-  setAiName(cfg.aiName);
   widgetStatus = cfg.widgetStatus || {};
+  if (cfg.spotify) sp = cfg.spotify;
+  showSpotify();
   taskCache = await window.overlay.listTasks();
   // Bring back the conversation from last time.
   for (const m of await window.overlay.chatHistory()) {

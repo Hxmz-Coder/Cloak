@@ -1,5 +1,5 @@
 // Notes panel: your own writing, autosaved. To-dos in it are added to your Tasks automatically (Cloak asks
-// Claude a few seconds after you stop typing); Claude only reads your notes and never changes them.
+// Claude a few seconds after you stop typing). The AI only changes them when you ask it to in the chat bar.
 const notes = document.getElementById("notes"), saved = document.getElementById("saved"), foot = document.getElementById("foot");
 const syncBtn = document.getElementById("syncBtn"), syncText = document.getElementById("syncText");
 let saveTimer = null, footTimer = null;
@@ -20,6 +20,17 @@ notes.addEventListener("input", () => {
 });
 notes.addEventListener("blur", () => { if (saveTimer) save(); });
 window.addEventListener("beforeunload", () => { if (saveTimer) window.overlay.setNotes(notes.value); });
+// Changed from the chat bar: show the new text (keeping the cursor near where it was).
+window.overlay.onNotesChanged?.((text) => {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const pos = Math.min(notes.selectionStart, text.length);
+  notes.value = text;
+  notes.setSelectionRange(pos, pos);
+  saved.textContent = "updated from chat";
+  saved.style.opacity = 1;
+  setTimeout(() => (saved.style.opacity = 0), 2500);
+});
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function say(html, keep) {
